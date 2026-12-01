@@ -90,7 +90,16 @@ $results | Format-Table -AutoSize
 
 $failed = @($results | Where-Object { $_.Status -ne 'PASS' })
 if (-not $KeepArtifacts) {
-    Get-ChildItem $outDir -Filter '*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
+    # A payload process may still be tearing down right after it wrote its marker,
+    # holding the exe open. Kill leftovers, then retry the delete a few times.
+    Get-Process -Name 'exe_*', 'gui_*', 'dll_*', 'sc_*' -ErrorAction SilentlyContinue |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    for ($i = 0; $i -lt 5; $i++) {
+        Get-ChildItem $outDir -Filter '*.exe' -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+        if (-not (Get-ChildItem $outDir -Filter '*.exe' -ErrorAction SilentlyContinue)) { break }
+        Start-Sleep -Milliseconds 300
+    }
 }
 if ($failed.Count -gt 0) {
     Write-Host "`nFAILED: $($failed.Count) / $($results.Count)" -ForegroundColor Red

@@ -25,6 +25,18 @@ static const char* const kSecProfiles[][4] = {
 };
 #define PROFILE_N 4
 
+/* Linker version must agree with the story the section names tell: a PE with
+ * GNU ld section names cannot also be stamped by MSVC's linker 14.44 — that
+ * combination exists nowhere in the wild and is a one-line fingerprint.
+ * Profile 0 (MSVC) keeps the real values; profile 3 (NSIS) is an MSVC-built
+ * stub, so it does too. */
+static const BYTE kLinkerByProfile[PROFILE_N][2] = {
+    {  0,  0 },   /* MSVC   — keep as linked   */
+    {  2, 40 },   /* GNU ld                    */
+    {  2, 25 },   /* Borland                   */
+    {  0,  0 },   /* NSIS stub is MSVC-built   */
+};
+
 static BOOL Morph_Rand(BYTE* out, DWORD n) {
     HCRYPTPROV h = 0;
     BOOL ok = FALSE;
@@ -174,6 +186,11 @@ BOOL StubMorph_Apply(BYTE* pPe, DWORD peSize) {
     int profile = (int)(Morph_U32() % PROFILE_N);
     int nRenamed = Morph_RenameSections((PIMAGE_SECTION_HEADER)(pPe + secOff), nSec, profile);
 
+    if (kLinkerByProfile[profile][0]) {
+        pNt->OptionalHeader.MajorLinkerVersion = kLinkerByProfile[profile][0];
+        pNt->OptionalHeader.MinorLinkerVersion = kLinkerByProfile[profile][1];
+    }
+
     /* Profile 0 keeps the MSVC story, Rich included; any other toolchain
      * profile would contradict the Rich block, so strip it. */
     int nRich = (profile != 0) ? Morph_StripRich(pPe, peSize, (DWORD)pDos->e_lfanew) : 0;
@@ -189,7 +206,9 @@ BOOL StubMorph_Apply(BYTE* pPe, DWORD peSize) {
 
     int nIsl = Morph_Islands(pPe, peSize);
 
-    printf("[+] StubMorph: TimeDateStamp=0x%08X  section_profile=%d  sections_renamed=%d  islands=%d  rich_stripped=%d\n",
-           ts, profile, nRenamed, nIsl, nRich);
+    printf("[+] StubMorph: TimeDateStamp=0x%08X  section_profile=%d  sections_renamed=%d  linker=%u.%u  islands=%d  rich_stripped=%d\n",
+           ts, profile, nRenamed,
+           pNt->OptionalHeader.MajorLinkerVersion, pNt->OptionalHeader.MinorLinkerVersion,
+           nIsl, nRich);
     return TRUE;
 }
