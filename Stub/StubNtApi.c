@@ -50,6 +50,10 @@ NTSTATUS NTAPI Sys_NtAllocateVirtualMemory(HANDLE ProcessHandle, PVOID *BaseAddr
     SYSCALL_WRAPPER(g_Hash_ZwAllocateVirtualMemory, pfnNtAllocateVirtualMemory, ProcessHandle, BaseAddress, ZeroBits, RegionSize, AllocationType, Protect);
 }
 
+NTSTATUS NTAPI Sys_NtFreeVirtualMemory(HANDLE ProcessHandle, PVOID *BaseAddress, PSIZE_T RegionSize, ULONG FreeType) {
+    SYSCALL_WRAPPER(g_Hash_ZwFreeVirtualMemory, pfnNtFreeVirtualMemory, ProcessHandle, BaseAddress, RegionSize, FreeType);
+}
+
 NTSTATUS NTAPI Sys_NtFlushInstructionCache(HANDLE ProcessHandle, PVOID BaseAddress, SIZE_T Length) {
     SYSCALL_WRAPPER(g_Hash_ZwFlushInstructionCache, pfnNtFlushInstructionCache, ProcessHandle, BaseAddress, Length);
 }
@@ -76,6 +80,7 @@ pfnNtQueryInformationProcess pNtQueryInformationProcess = Sys_NtQueryInformation
 pfnNtWriteVirtualMemory    pNtWriteVirtualMemory    = Sys_NtWriteVirtualMemory;
 pfnNtResumeThread          pNtResumeThread          = Sys_NtResumeThread;
 pfnNtAllocateVirtualMemory pNtAllocateVirtualMemory = Sys_NtAllocateVirtualMemory;
+pfnNtFreeVirtualMemory     pNtFreeVirtualMemory     = Sys_NtFreeVirtualMemory;
 pfnNtFlushInstructionCache pNtFlushInstructionCache = Sys_NtFlushInstructionCache;
 pfnNtQueueApcThread           pNtQueueApcThread           = Sys_NtQueueApcThread;
 pfnNtProtectVirtualMemory     pNtProtectVirtualMemory     = Sys_NtProtectVirtualMemory;

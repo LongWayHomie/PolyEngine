@@ -240,6 +240,17 @@ typedef NTSTATUS(NTAPI *pfnNtAllocateVirtualMemory)(
 extern pfnNtAllocateVirtualMemory pNtAllocateVirtualMemory;
 
 /* ============================================================
+ *  NtFreeVirtualMemory – release a region
+ * ============================================================ */
+typedef NTSTATUS(NTAPI *pfnNtFreeVirtualMemory)(
+    HANDLE  ProcessHandle,
+    PVOID  *BaseAddress,
+    PSIZE_T RegionSize,
+    ULONG   FreeType);
+
+extern pfnNtFreeVirtualMemory pNtFreeVirtualMemory;
+
+/* ============================================================
  *  NtProtectVirtualMemory – changing permissions
  * ============================================================ */
 typedef NTSTATUS(NTAPI *pfnNtProtectVirtualMemory)(

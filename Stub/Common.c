@@ -1,5 +1,7 @@
 #include "Common.h"
 
+volatile DWORD g_OpsecDiag = 0;
+
 /* 
  * =========================================================================
  *  Custom CRT functions

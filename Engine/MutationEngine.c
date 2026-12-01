@@ -439,14 +439,14 @@ static int InsertRandomNop(BYTE *out, int offset) {
  *
  *  Algorithm:
  *  ---------
- *  1. Copy 3 setup blocks (A, B, C) from the template
- *  2. Randomly PERMUTE them (A,B,C -> B,C,A -> ...)
- *  3. Insert junk code between blocks
+ *  1. Copy the 4 setup blocks (B, C, D, E) from the template
+ *  2. Randomly PERMUTE them (Fisher-Yates — 24 orderings)
+ *  3. Insert junk code before every block and between instructions
  *  4. Emit decryption loop instructions, randomly choosing
  *     equivalent variants for each cipher instruction
- *  5. Insert NOPs and junk code between instructions
- *  6. Calculate and patch: payload offset (lea rcx), length (mov edx),
- *     keys (KEY1-KEY4, ROT_BITS), loop jump (jne)
+ *  5. Insert NOPs between instructions
+ *  6. Patch the payload length (mov edx), keys (KEY1-KEY4, ROT_BITS)
+ *     and the loop jump (jne); RCX is supplied by the caller
  *  7. Append encrypted payload at the end
  * ============================================================ */
 BOOL MutateDecryptor(const BYTE *pEncPayload, SIZE_T payloadLen,

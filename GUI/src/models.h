@@ -25,6 +25,7 @@ struct BuildConfig {
     bool overload = false;
     bool keepAlive = false;
     bool unhook = false;
+    bool blockdlls = false;   // opt-in positive switch (--blockdlls)
     bool showConsole = false;
 
     std::string exportName;

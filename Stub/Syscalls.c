@@ -14,6 +14,7 @@ typedef struct _SYSCALL_ENTRY {
     DWORD RVA;
     DWORD SSN;
     PVOID SyscallAddr; /* this stub's own `syscall; ret`, NULL when hooked */
+    DWORD Order;       /* export-table insertion order; stable tie-breaker */
 } SYSCALL_ENTRY, *PSYSCALL_ENTRY;
 
 // Global array to hold parsed syscalls
@@ -21,18 +22,38 @@ static SYSCALL_ENTRY g_Syscalls[MAX_SYSCALLS];
 static DWORD g_SyscallCount = 0;
 static PVOID g_CleanTrampoline = NULL;
 
-/* insertion sort — ntdll Zw* exports come out of the export table nearly in
- * RVA order already, so this is effectively O(n) almost every time */
+/* ntdll Zw* exports come out of the export table nearly in RVA order, so
+ * insertion sort is effectively O(n) almost every time. Half of the loader
+ * variants use selection sort instead: same result, different code shape. */
 static void SortSyscalls() {
+#if (POLY_SEED & 2)
+    for (DWORD i = 0; i < g_SyscallCount; i++) {
+        DWORD min = i;
+        for (DWORD j = i + 1; j < g_SyscallCount; j++) {
+            if (g_Syscalls[j].RVA < g_Syscalls[min].RVA ||
+                (g_Syscalls[j].RVA == g_Syscalls[min].RVA &&
+                 g_Syscalls[j].Order < g_Syscalls[min].Order))
+                min = j;
+        }
+        if (min != i) {
+            SYSCALL_ENTRY tmp = g_Syscalls[i];
+            g_Syscalls[i] = g_Syscalls[min];
+            g_Syscalls[min] = tmp;
+        }
+    }
+#else
     for (DWORD i = 1; i < g_SyscallCount; i++) {
         SYSCALL_ENTRY key = g_Syscalls[i];
         int j = (int)i - 1;
-        while (j >= 0 && g_Syscalls[j].RVA > key.RVA) {
+        while (j >= 0 && (g_Syscalls[j].RVA > key.RVA ||
+                          (g_Syscalls[j].RVA == key.RVA &&
+                           g_Syscalls[j].Order > key.Order))) {
             g_Syscalls[j + 1] = g_Syscalls[j];
             j--;
         }
         g_Syscalls[j + 1] = key;
     }
+#endif
     for (DWORD i = 0; i < g_SyscallCount; i++) {
         g_Syscalls[i].SSN = i;
     }
@@ -112,6 +133,7 @@ static BOOL ParseNtdllSyscalls(PBYTE pBase) {
             g_Syscalls[g_SyscallCount].Hash = Djb2HashA(pFuncName);
             g_Syscalls[g_SyscallCount].RVA = rva;
             g_Syscalls[g_SyscallCount].SSN = 0; // Will be assigned later
+            g_Syscalls[g_SyscallCount].Order = g_SyscallCount;
 
             /* A forwarder's RVA points inside the export directory (at a
              * "MODULE.Func" string), never at code — nothing to scan there.

@@ -20,8 +20,10 @@ extern "C" {
  *                Use for OPSEC cleanup (e.g., StackSpoof_Cleanup).
  * opsecFlags  — metadata flag DWORD; OPSEC_FLAG_SHOW_CONSOLE turns the CUI console
  *               window visible and rebinds stdin/stdout/stderr to it.
+ * pPreMappedBase — optional MEM_IMAGE view (ModuleImage_Map) to map the payload
+ *               into instead of allocating private RX; NULL = private allocation.
  */
-DWORD RunPE(BYTE* pPeFile, DWORD peFileSize, DWORD exportHash, DWORD exportSeed, LPCSTR pExportArg, void (*PreExecuteCb)(void), DWORD opsecFlags);
+DWORD RunPE(BYTE* pPeFile, DWORD peFileSize, DWORD exportHash, DWORD exportSeed, LPCSTR pExportArg, void (*PreExecuteCb)(void), DWORD opsecFlags, PVOID pPreMappedBase);
 
 /* Creates (or reuses) the console for CUI payloads and applies OPSEC_FLAG_SHOW_CONSOLE.
  * Must be called before any payload DLL is loaded — see RunPE.c for why. */

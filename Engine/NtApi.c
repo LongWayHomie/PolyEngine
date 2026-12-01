@@ -12,6 +12,7 @@ pfnNtQueryInformationProcess pNtQueryInformationProcess = NULL;
 pfnNtWriteVirtualMemory pNtWriteVirtualMemory = NULL;
 pfnNtResumeThread pNtResumeThread = NULL;
 pfnNtAllocateVirtualMemory pNtAllocateVirtualMemory = NULL;
+pfnNtFreeVirtualMemory pNtFreeVirtualMemory = NULL;
 pfnNtFlushInstructionCache pNtFlushInstructionCache = NULL;
 
 BOOL InitNtApi(void) {
@@ -30,9 +31,10 @@ BOOL InitNtApi(void) {
   pNtWriteVirtualMemory = (pfnNtWriteVirtualMemory)GetProcAddress(hNtdll, "NtWriteVirtualMemory");
   pNtResumeThread = (pfnNtResumeThread)GetProcAddress(hNtdll, "NtResumeThread");
   pNtAllocateVirtualMemory = (pfnNtAllocateVirtualMemory)GetProcAddress(hNtdll, "NtAllocateVirtualMemory");
+  pNtFreeVirtualMemory = (pfnNtFreeVirtualMemory)GetProcAddress(hNtdll, "NtFreeVirtualMemory");
   pNtFlushInstructionCache = (pfnNtFlushInstructionCache)GetProcAddress(hNtdll, "NtFlushInstructionCache");
 
-  if (!pNtCreateSection || !pNtMapViewOfSection || !pNtUnmapViewOfSection || !pNtClose || !pNtCreateThreadEx || !pNtQueryInformationProcess || !pNtWriteVirtualMemory || !pNtResumeThread || !pNtAllocateVirtualMemory || !pNtFlushInstructionCache) {
+  if (!pNtCreateSection || !pNtMapViewOfSection || !pNtUnmapViewOfSection || !pNtClose || !pNtCreateThreadEx || !pNtQueryInformationProcess || !pNtWriteVirtualMemory || !pNtResumeThread || !pNtAllocateVirtualMemory || !pNtFreeVirtualMemory || !pNtFlushInstructionCache) {
     return FALSE;
   }
   

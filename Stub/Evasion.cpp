@@ -111,7 +111,7 @@ typedef DWORD     (NTAPI  *pfnRtlComputeCrc32_t)(DWORD, const BYTE*, INT);
  *  1. PEB->BeingDebugged — set by any user-mode debugger that calls
  *     DebugActiveProcess().  The value read by IsDebuggerPresent().
  *
- *  2. NtGlobalFlag — Windows sets bits 0x02|0x10|0x20 (= 0x70) when the
+ *  2. NtGlobalFlag — Windows sets bits 0x10|0x20|0x40 (= 0x70) when the
  *     process was started under a debugger or via gflags /p.
  *     x64 PEB offset: +0x0BC.  x86 PEB offset: +0x068.
  *
@@ -411,7 +411,7 @@ BOOL Evasion_CheckRecentFiles(void) {
  *
  *  Soft checks — ≥ 2 must fire before returning TRUE (reduces false positives
  *  from unusual-but-legitimate configurations):
- *    CheckUptime, CheckCpuCount, CheckUsername,
+ *    CheckUptime, CheckCpuCount,
  *    CheckScreenResolution, CheckRecentFiles
  * ============================================================ */
 BOOL Evasion_RunChecks(DWORD flags, const char* pSemName, DWORD sleepFwdMs, DWORD uptimeMin) {

@@ -1,10 +1,11 @@
 # Functional matrix: packs every test payload under several configurations and
 # stub variants, runs the output, and asserts the marker file it must produce.
 #
-# Usage:  pwsh -File tests\run_matrix.ps1 [-Variants 0,1,2,3] [-KeepArtifacts]
+# Usage:  pwsh -Command "& .\tests\run_matrix.ps1 -Variants 0,6,9,16" [-KeepArtifacts]
+# (PowerShell -File cannot parse a comma-separated int list; use -Command.)
 
 param(
-    [int[]]$Variants = @(0, 1, 2, 3),
+    [int[]]$Variants = @(0, 6, 9, 16),
     [switch]$KeepArtifacts
 )
 
@@ -18,6 +19,10 @@ $markerDir = Join-Path $env:TEMP 'polyengine_tests'
 
 if (-not (Test-Path $builder)) { throw "Builder.exe not found: $builder" }
 if (-not (Test-Path $binDir))  { throw "Payloads not built - run tests\build_payloads.ps1 first" }
+foreach ($v in $Variants) {
+    $candidate = Join-Path $stubDir "stub_v$v.bin"
+    if (-not (Test-Path $candidate)) { throw "stub not found: $candidate (valid variants: 0..19)" }
+}
 
 New-Item -ItemType Directory -Force -Path $outDir, $markerDir | Out-Null
 
@@ -26,6 +31,8 @@ $cases = @(
     @{ Name = 'exe_default';   Payload = 'exe_marker.exe'; Args = @();                                Marker = 'exe_main_';    Expect = 'POLYENGINE_EXE_OK' }
     @{ Name = 'exe_overload';  Payload = 'exe_marker.exe'; Args = @('--overload');                    Marker = 'exe_main_';    Expect = 'POLYENGINE_EXE_OK' }
     @{ Name = 'exe_console';   Payload = 'exe_marker.exe'; Args = @('--show-console','--disable','uptime,screen,files'); Marker = 'exe_main_'; Expect = 'POLYENGINE_EXE_OK' }
+    @{ Name = 'exe_unhook_all'; Payload = 'exe_marker.exe'; Args = @('--unhook-all'); Marker = 'exe_main_'; Expect = 'POLYENGINE_EXE_OK' }
+    @{ Name = 'exe_blockdlls'; Payload = 'exe_marker.exe'; Args = @('--blockdlls'); Marker = 'exe_main_'; Expect = 'POLYENGINE_EXE_OK' }
     @{ Name = 'gui_default';   Payload = 'exe_gui.exe';    Args = @();                                Marker = 'gui_';         Expect = 'POLYENGINE_GUI_OK' }
     @{ Name = 'dll_dllmain';   Payload = 'dll_marker.dll'; Args = @();                                Marker = 'dll_dllmain_'; Expect = 'POLYENGINE_DLL_OK' }
     @{ Name = 'dll_export';    Payload = 'dll_marker.dll'; Args = @('--export','Start');              Marker = 'dll_start_';   Expect = 'POLYENGINE_DLL_OK' }

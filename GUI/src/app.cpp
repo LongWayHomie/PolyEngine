@@ -65,6 +65,13 @@ AppState::AppState()
     historyStore = BuildHistoryStore(exeDir);
 
     opsecToggles = makeToggles(kOpsecTokens);
+    {
+        auto blockToggle = makeToggles({"blockdlls"});
+        if (!blockToggle.empty()) {
+            blockToggle.front().isEnabled = false;   // --blockdlls is opt-in
+            opsecToggles.push_back(blockToggle.front());
+        }
+    }
     sandboxToggles = makeToggles(kSandboxTokens);
 
     profiles = profileStore.listAll();
@@ -115,6 +122,8 @@ BuildConfig AppState::toConfig() const {
     c.overload = overload;
     c.keepAlive = keepAlive;
     c.unhook = unhook;
+    c.blockdlls = std::any_of(opsecToggles.begin(), opsecToggles.end(),
+        [](const ToggleItem& t) { return t.token == "blockdlls" && t.isEnabled; });
     c.showConsole = showConsole;
     c.exportName = trimWhitespace(exportName);
     c.exportArg = exportArg;
@@ -150,7 +159,7 @@ std::string AppState::commandPreview(bool redactSecrets) const {
 std::vector<std::string> AppState::disabledTokensList() const {
     std::vector<std::string> out;
     for (const auto& t : opsecToggles)
-        if (!t.isEnabled) out.push_back(t.token);
+        if (!t.isEnabled && t.token != "blockdlls") out.push_back(t.token);
     for (const auto& t : sandboxToggles)
         if (!t.isEnabled) out.push_back(t.token);
     return out;
@@ -178,6 +187,8 @@ void AppState::applyConfig(const BuildConfig& cfg) {
     cloneMetaPath = cfg.cloneMetaPath;
     uac = cfg.uac;
     setToggles(cfg.disabledTokens);
+    for (auto& t : opsecToggles)
+        if (t.token == "blockdlls") t.isEnabled = cfg.blockdlls;
 }
 
 void AppState::applyProfile(const BuildProfile& profile) {

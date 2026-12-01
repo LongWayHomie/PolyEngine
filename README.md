@@ -22,7 +22,7 @@ Ensure `stub_v0.bin`..`stub_v19.bin` are in the working directory (or pass `--st
 Builder.exe <input> <output> [OPTIONS]
 
   <input>   Target PE (.exe/.dll) or raw shellcode (.bin)
-            Payload type is auto-detected from the MZ header - no flag needed.
+            Detected in 3 stages: "MZ", valid e_lfanew, sane DOS reserved area.
   <output>  Output executable
 
 Loader:
@@ -36,6 +36,12 @@ Loader:
   --unhook                   Restore original .text bytes in ntdll/kernel32/
                              kernelbase from \KnownDlls\ clean copies
                              (overwrites EDR inline hooks before any payload syscall)
+  --unhook-all               --unhook plus every other KnownDlls-backed module
+                             (.rdata/EAT hooks and HW breakpoints still remain) [opt-in]
+  --payload-stomp            Run the PE payload from a pool DLL image (MEM_IMAGE)
+                             instead of a private RX allocation [opt-in]
+  --blockdlls                Enable ProcessSignaturePolicy MicrosoftSignedOnly
+                             (blocks unsigned DLL loads; detectable) [opt-in]
   --show-console             Show the CUI payload's console window and rebind
                              stdin/stdout/stderr to it  [default: hidden]
                              (interactive payloads: mimikatz, REPLs, CLIs)
@@ -44,7 +50,7 @@ Payload  (PE/DLL only, silently ignored for shellcode):
   --export <name>            DLL export to invoke after DllMain
   --arg <string>             Argument passed to the export  [max 127 chars]
 
-Evasion  (all ON by default):
+Evasion  (checks ON by default; blockdlls is opt-in):
   --amsi                     Patch AmsiScanBuffer even for native payloads
                              [default: only for .NET assemblies - a native payload
                               gains nothing and the write is a behavioural signature]
@@ -61,14 +67,13 @@ Evasion  (all ON by default):
   --disable <token,token...>  Disable one or more features (comma-separated, repeatable)
 
   OPSEC tokens:
-    etw         EtwEventWrite patch (ETW telemetry suppression)
+    etw         EtwEventWrite* patches (ETW telemetry suppression)
     amsi        AmsiScanBuffer patch. Fires only when Builder marked the payload
                 as AMSI-relevant (a .NET assembly, or --amsi) *and* amsi.dll is
                 already mapped in the process - never loads it. A native payload
                 skips it: the write is a behavioural signature that buys nothing.
-    blockdlls   ProcessSignaturePolicy MicrosoftSignedOnly (blocks non-MS-signed
-                DLL loads process-wide; payloads that LoadLibrary unsigned DLLs
-                need this disabled)
+    blockdlls   Keep blockdlls off (default; enable with --blockdlls). The policy
+                blocks non-MS-signed DLL loads process-wide.
     spoofing    Call-stack spoofing (SilentMoonwalk RSP pivot)
     peb         PEB path/cmdline spoof
     tls         TLS anti-debug callback. Runtime flag only - the callback records
@@ -142,7 +147,7 @@ Worked examples grouped by scenario. Every flag is opt-out (evasion is fully ON 
 <details>
 <summary><b>Basic packing - EXE / DLL / shellcode</b></summary>
 
-Pack an unmanaged EXE. Builder auto-detects the `MZ` header and routes through the RunPE path:
+Pack an unmanaged EXE. Builder detects a PE payload (MZ + valid PE header + sane DOS area) and routes through the RunPE path:
 ```
 Builder.exe implant.exe packed.exe
 ```
@@ -211,7 +216,7 @@ Builder.exe implant.exe packed.exe --preset RANDOM
 `WEB` - `mshtml.dll` (idx 10, ~17 MB `.text`) with `msi.dll`/`dbghelp.dll` fallbacks. The largest host in the pool — pick it when a big module fits the process profile better than a small one.
 `RANDOM` - three random indices from indices 0-9 (including `bcrypt.dll`); `mshtml.dll` (idx 10) is reachable only via `--preset WEB`.
 
-Payload size no longer constrains the preset. The stomp reserves only the mutated decryptor (~100 bytes) inside a `RUNTIME_FUNCTION` of the host, never the blob — Phase 9 compares each host's largest executable section against the decryptor size, so even a 4 MB payload runs on `--preset PRINT`.
+Payload size no longer constrains the preset. The stomp reserves only the mutated decryptor (~80-150 bytes) inside a `RUNTIME_FUNCTION` of the host, never the blob — Phase 9 compares each host's largest executable section against the decryptor size, so even a 4 MB payload runs on `--preset PRINT`.
 
 Switch from `LoadLibraryW` stomping to `NtCreateSection`+`NtMapViewOfSection` overloading (DLL never enters `PEB.Ldr`):
 ```
@@ -229,6 +234,8 @@ Restore clean `.text` bytes for `ntdll`, `kernel32`, `kernelbase` from `\KnownDl
 Builder.exe implant.exe packed.exe --unhook
 Builder.exe implant.exe packed.exe --unhook --preset NETWORK --keep-alive
 ```
+
+`--unhook-all` extends the pass to every module in PEB LDR that also exists under `\KnownDlls\` (same page-by-page `.text` restore, with timestamp/SizeOfImage/section-layout identity checks). It is opt-in because restoring non-ntdll modules can break unusual hook layouts. It runs in the OPSEC phase **before** module stomping, so at that point the LDR usually contains only `ntdll`/`kernel32`/`kernelbase`; modules loaded later by the payload are not covered. `.rdata`/EAT hooks and hardware breakpoints are not touched by either mode.
 
 </details>
 
@@ -329,13 +336,13 @@ Why exactly these flags:
 What stays on, and why it is safe for mimikatz:
 
 - `etw`, `amsi`, `spoofing`, `peb`, `tls`, `hammer` — no bearing on the payload's console or its DLLs. In particular the PEB spoof can stay enabled: it rewrites `ImagePathName`/`CommandLine`, which only matters when you pass commands on the command line (see below). Interactively, `argc == 1` is exactly what mimikatz wants, and the process keeps showing up as the spoof name instead of `mimi.exe`.
-- `blockdlls` — `MicrosoftSignedOnly` only blocks non-Microsoft-signed `LoadLibrary` calls. mimikatz pulls `cryptdll`, `secur32`, `bcrypt`, `ncrypt`, `vaultcli`, `samlib` and friends, all Microsoft-signed. Drop it only if you load a third-party plugin (`mimilib`).
+- `blockdlls` — off by default; if you pass `--blockdlls`, `MicrosoftSignedOnly` only blocks non-Microsoft-signed `LoadLibrary` calls. mimikatz pulls `cryptdll`, `secur32`, `bcrypt`, `ncrypt`, `vaultcli`, `samlib` and friends, all Microsoft-signed, so enabling it is safe for mimikatz. Leave it off if you load a third-party plugin (`mimilib`).
 - `debugger`, `api-emu`, `exec-ctrl`, `sleep-fwd` — hard checks, but each one only fires when its condition is genuinely true (debugger attached, emulated API, second concurrent instance, accelerated clock). On a normal box they are free.
 - `cpu` — left armed on purpose: it is the one soft check that still costs you nothing after the other three are gone.
 
 What not to reach for:
 
-- `--disable all` — it also kills the ETW/AMSI patches, PEB spoof, call-stack spoofing and blockdlls, buying nothing: the three soft checks above are the only ones that misfire in a lab, and they are already handled.
+- `--disable all` - it also kills the ETW/AMSI patches, PEB spoof and call-stack spoofing, buying nothing: the three soft checks above are the only ones that misfire in a lab, and they are already handled. (blockdlls is already off by default.)
 - `--export winexec --arg "..."` — two independent reasons it cannot work. `RunPE` invokes the export only inside `if (bIsDll)`, so an EXE payload ignores `--export` silently (Builder does not warn for PE inputs), and `EXPORT_FUNC_T` is `VOID (WINAPI*)(LPCSTR)` while mimikatz's `winexec` takes `wchar_t*` — the command would arrive as a single ANSI byte.
 - `--keep-alive` — the payload blocks in its own prompt loop, so `RunPE` never returns and the flag has nothing to keep alive. It matters only for beacons that return from their entry point.
 
@@ -481,13 +488,15 @@ Builder.exe implant.exe notepad.exe --clone-meta notepad.exe --pfx lab.pfx --pfx
 
 Build order matters:
 1. **Stub** project (Release|x64) → MSBuild fan-out emits `x64/Release/stub_v0.bin` … `stub_v19.bin` (`POLY_VARIANT=0..3` × a per-binary `/ORDER` function permutation)
-2. **Builder** project → produces `Builder/x64/Release/Builder.exe` (or solution OutDir)
+2. **Builder** project → produces `x64/Release/Builder.exe` (shared solution OutDir; `Builder/x64/Release/` holds intermediates only)
 
-Each `stub_v*.bin` is a PE with linker entry `EntryPoint` only (no CRT). Variants differ in OPSEC phase order and decoy/island layout; HellsHall/Moonwalk stay shared. Builder picks one at random from the CWD (or via `--stub`), runs StubMorph, then embeds the payload under a per-build RT_RCDATA ID.
+Each `stub_v*.bin` is a PE with linker entry `EntryPoint` only (no CRT). Variants differ in OPSEC phase order and decoy/island layout; HellsHall/Moonwalk code is shared and never variant-forked. Builder picks one at random from the CWD (or via `--stub`), runs StubMorph, then embeds the payload under a per-build RT_RCDATA ID.
 
 MASM: `Stub.vcxproj` → `HellsHall.asm`; Builder → `Engine/DecryptorStub.asm`. No CMake, no Makefile.
 
 The solution also builds **PolyEngine.GUI** (native Win32 + OpenGL3 + Dear ImGui, vendored in-tree) and its test runner. Both land in `x64/Release/` next to `Builder.exe` and `stub_v*.bin` — the GUI resolves Builder/stub paths from its own directory, so it works straight after the build with zero configuration. Run `x64/Release/PolyEngine.GUI.exe`; run `x64/Release/PolyEngine.GUI.Tests.exe` to execute the unit tests (38 tests, no external framework). GUI projects are x64-only and are skipped in Release|x86 solution builds.
+
+**Functional tests:** `tests/run_all.ps1` runs the whole suite in order. Individually: `tests/build_payloads.ps1` once, then `tests/run_matrix.ps1` (EXE/GUI/DLL/shellcode; default `-Variants 0,6,9,16` covers every `POLY_SEED` axis), `tests/verify_stub_variants.ps1` (every stub, `--overload`) and `tests/stub_text_hashes.ps1` (distinct `.text` hashes). Feature-specific: `tests/payload_stomp_test.ps1` (MEM_PRIVATE → MEM_IMAGE), `tests/peb_spoof_test.ps1` (LDR names) and `tests/blockdlls_test.ps1` (MicrosoftSignedOnly bit). Do not run matrix/verify concurrently — they share the payloads' fixed `%TEMP%\polyengine_tests` marker directory.
 
 ![GUI-1](images/gui_1.png)
 
@@ -530,7 +539,7 @@ Builder.exe
 Output.exe (= stub_v* variant + StubMorph + .rsrc payload)
   ├── Loader_InitApis          — ApiHashing_InitHashes + resolve kernel32 APIs
   ├── Loader_LoadPayload       — GetPayloadFromResource (EntropyDecode + 280-byte metadata / opsecFlags)
-  ├── Loader_BlockDlls         — SetProcessMitigationPolicy(SignaturePolicy, MS-only) from kernelbase
+  ├── Loader_BlockDlls         - SetProcessMitigationPolicy(SignaturePolicy, MS-only; only with --blockdlls)
   ├── Loader_Evasion           — HammerDelay + RunChecks (Win32 only, before syscalls)
   ├── Loader_InitSyscalls      — FreshyCalls SSN sort + InitNtApi (HellsHall bind)
   ├── Loader_OpsecPhase        — order depends on POLY_VARIANT (0..3):
@@ -553,6 +562,8 @@ Output.exe (= stub_v* variant + StubMorph + .rsrc payload)
 
 Stub Release|x64 builds **20** loaders via MSBuild, on two independent axes. `POLY_VARIANT = i % 4` picks the OPSEC phase order; a `BeforeTargets="Link"` step (`Stub/gen_order_file.ps1`) shuffles the stub's own C-linkage functions and feeds `link /ORDER:@file`, so each binary also has a different code layout. Measured: **20/20 distinct `.text` hashes**, adjacent variants differ in ~96 % of code-section bytes. Per-variant decoy/island sizes (`PolyIslands.c`) diverge as before. Shared and **never** variant-forked: `HellsHall.asm`, SilentMoonwalk data layout (`g_SpoofSyntheticStack`).
 
+Each inner build also receives `POLY_SEED=0..19`. In addition to `/ORDER`, four independent code-path axes diversify the binary: PEB LDR walk direction, SSN sort (insertion vs selection), preset-DLL iteration order and DLL-resolver order. HellsHall/spoof code stays shared by design, so a YARA rule targeting those two modules still matches every variant — this is anti-hash/anti-body diversity, not full polymorphism.
+
 | Variant | `Loader_OpsecPhase` order |
 |---|---|
 | V0 | Unhook → Spoof → ETW → AMSI → XTEA → PEB |
@@ -562,7 +573,7 @@ Stub Release|x64 builds **20** loaders via MSBuild, on two independent axes. `PO
 
 Builder with no `--stub` picks randomly among `stub_v*.bin` in the CWD (`CryptGenRandom`). `--stub <path>` forces one file.
 
-Cost: ~26 s on 16 cores, ~130 s single-threaded. If `/Gy` is ever disabled, `/ORDER` silently no-ops and all four binaries of a `POLY_VARIANT` collapse onto the same code — `tests/stub_text_hashes.ps1` catches that.
+Cost: ~26 s on 16 cores, ~130 s single-threaded. `tests/stub_text_hashes.ps1` still proves **20/20 distinct binaries**, but after `POLY_SEED` it no longer isolates `/ORDER`: seeds differ even with `/ORDER` inert. A `/Gy`-off regression would need a COMDAT/order-file check of its own — the hash count alone would not catch it.
 
 </details>
 
@@ -589,8 +600,8 @@ All sensitive NT operations (`NtProtectVirtualMemory`, `NtAllocateVirtualMemory`
 
 1. At startup, `Syscalls_Init()` parses process ntdll's Export Directory and collects every `Zw*` function's RVA into a flat table.
 2. SSNs are derived by **RVA-ordering** (HellsGate/FreshyCalls variant): all `Zw*` RVAs are sorted; sorted index == SSN. Hook-agnostic by design — works even if EDR hooks have rewritten function prologues, because hooks don't reorder exports.
-3. A `syscall; ret` (`0F 05 C3`) trampoline is located inside process ntdll's `.text` section. The 3-byte sequence is the standard tail of every `Nt*` stub. EDR userland inline hooks target the *entry point* of exported `Nt*` functions (first 5–15 bytes) — never the syscall instruction at the stub's end, because patching the middle of a stub would break its semantics. The bytes at any matching site are therefore unmodified, identical to a clean `\KnownDlls\` mapping, and live in MEM_IMAGE memory backed by `C:\Windows\System32\ntdll.dll` on disk. `g_CleanTrampoline` points there directly — no secondary ntdll mapping, no MEM_PRIVATE copy.
-4. All syscalls jump to `g_CleanTrampoline` — EDR hooks at exported Nt* entry points are bypassed. From an ETW kernel-side stack walker's perspective, the leaf frame already lands inside `ntdll.dll` (no "unbacked syscall" IOC).
+3. For every parsed `Zw*` entry, a `syscall; ret` (`0F 05 C3`) site is located inside that stub's own bytes (32-byte scan from the stub start), so the SSN, the jump target and the owning function stay paired. A return address that does not belong to the SSN is a kernel-ETW stack-correlation IOC. The 3-byte tail is never touched by userland inline hooks (those patch function entry points), and it lives in MEM_IMAGE memory backed by `ntdll.dll` on disk.
+4. All syscalls jump to their paired site; `g_CleanTrampoline` (a `0F 05 C3` inside a non-chained `RUNTIME_FUNCTION`, MEM_IMAGE-backed by `ntdll.dll`) remains only as the fallback for hooked or unusual stubs whose tail bytes were destroyed. EDR hooks at exported Nt* entry points are bypassed; the leaf frame still lands inside `ntdll.dll` (no "unbacked syscall" IOC).
 
 </details>
 
@@ -616,7 +627,7 @@ EDRs monitor the thread call stack at the moment a syscall fires to verify the c
 1. `StackSpoof_Init()` scans ntdll's `.text` (and any other `IMAGE_SCN_MEM_EXECUTE` section) for two gadgets:
    - **Gadget 1** — `add rsp, imm8; ret` (`48 83 C4 XX C3`) inside a function whose `UNWIND_INFO` advertises a matching `imm8` alloc delta. Constrained to `imm8 < 0x20` so the chain doesn't collide with forwarded stack args.
    - **Gadget 2** — `jmp rbx` (`FF E3`), located in any executable section by raw byte scan, but only accepted if the matching site sits inside a `RUNTIME_FUNCTION` whose `UNWIND_INFO` parses cleanly. The function's `allocDelta` determines where `RtlUserThreadStart` is planted on the synthetic stack, so a gadget without a matching runtime function would break the EDR-visible chain. Jumping into the middle of a longer instruction is fine — the CPU decodes `FF E3` from the gadget address regardless of the preceding byte.
-2. A static `g_SpoofSyntheticStack[32]` is laid out so that the trampoline's `ret` walks gadget1 → gadget2 → back to the loader's continuation point, with `RtlUserThreadStart` planted further down as the apparent thread root.
+2. `StackSpoof_Init()` builds a pool of 1–3 complete synthetic-stack configs, each laid out so the trampoline's `ret` walks gadget1 → gadget2 → back to the loader's continuation point, with `RtlUserThreadStart` planted further down as the apparent thread root. On every syscall `StackSpoof_CopyRandomConfig()` picks one with `rdtsc` and copies it into `g_SpoofSyntheticStack`.
 3. Every call to `HellsHallSyscall` (when spoofing is enabled) does `push rbx; lea rbx, AfterJmpPoint; mov [g_SpoofSavedRsp], rsp; lea rsp, g_SpoofSyntheticStack; jmp r11`. The kernel sees an RSP pointing into the synthetic stack, anchored in legitimate ntdll code.
 4. Stack-based syscall arguments (5..10) are forwarded from the caller's frame to the synthetic stack at offsets `0x28..0x50` *before* the pivot — without this, the kernel would read gadget addresses as arguments and return `STATUS_ACCESS_VIOLATION`.
 5. After the syscall, gadget2's `jmp rbx` lands on `AfterJmpPoint`, which restores RSP from `g_SpoofSavedRsp`, pops `rbx`, and returns to the loader.
@@ -631,8 +642,8 @@ Instead of `VirtualAlloc(RWX)`, the polymorphic decryptor executes inside the `.
 
 **Stomping (default — `LoadLibraryW`, DLL appears in PEB LDR):**
 
-1. `ModuleStomp_Alloc()` iterates the three DLLs selected by `--preset`. DLL indices are stored in `.rsrc` and resolved from `g_DllPool` at runtime.
-2. The first DLL with an executable section large enough for the decryptor stub is chosen.
+1. `ModuleStomp_Alloc()` iterates the three DLLs selected by `--preset`. DLL indices are stored in `.rsrc`; the stub decodes the XOR-0x5A name tables (`k_dll_0..10`) at runtime.
+2. `FindStompSite()` picks the largest non-chained `RUNTIME_FUNCTION` that is at least `mutatedStubSize` bytes; the fallback is the first executable section. The decryptor's RIP therefore stays inside a coherent unwind entry, and the COW footprint is ~200 bytes of one function instead of a payload-sized span.
 3. Original `.text` bytes are saved to a private `RW` buffer before touching the section.
 4. The decryptor stub (only) is copied into the stomped region. The payload blob stays in a **separate** `RW` allocation (`pEncryptedPayload`).
 5. `NtProtect RW → RX`: the stomped region becomes executable. The payload allocation remains `RW` — decryptor receives its address in `RCX` (Windows x64 ABI first argument).
@@ -647,19 +658,21 @@ Instead of `VirtualAlloc(RWX)`, the polymorphic decryptor executes inside the `.
 
 **Result in both cases:** memory region is `MEM_IMAGE` backed by the DLL's file on disk — memory scanners see a legitimate image mapping, not an anonymous `VirtualAlloc` region.
 
+**Payload image backing - `--payload-stomp` (opt-in):** instead of a private `NtAllocateVirtualMemory` RX image, map a pool DLL with `NtCreateSection(SEC_IMAGE)`, zero the header page and every section's `.bss` tail, copy the payload into it and run from `MEM_IMAGE` backed by a System32 DLL. `VirtualQuery` on the payload base then reports `MEM_IMAGE` instead of `MEM_PRIVATE`, removing the private-RX heuristic. If no host is large enough the loader falls back to the private allocation and records `OPSEC_DIAG_PAYLOAD_STOMP_FALLBACK`.
+
 </details>
 
 <details>
 <summary><b>Polymorphic Decryptor — MutationEngine</b></summary>
 
-Each build produces a unique 34-byte x64 ASM decryptor stub, never identical to any prior build:
+Each build produces a unique x64 ASM decryptor from a 34-byte template (the mutated output is variable-length), never identical to any prior build:
 
 - **NOP / junk insertion** — random NOP/junk instructions between functional instructions, drawn from a 22-entry pool spanning RBX/R10/R11/R12/R13 (PUSH/POP, XCHG, TEST, MOV self-copy)
-- **Register swapping** — functional registers randomly reassigned across equivalent sets
-- **Instruction substitution** — each cipher step emitted in one of three semantically equivalent variants (e.g. `xor al, k` / `sub al, ~k+1` / `not al; xor al, ~k`)
+- **Fixed register contract** — AL/R9/RDX/RCX are not randomized: RCX is the caller-supplied payload pointer (Windows x64 ABI), which keeps the decryptor position-independent without a `lea rcx,[rip+disp]` and avoids RWX
+- **Instruction substitution** — each cipher step emitted in one of three semantically equivalent variants (XOR: `xor al, k` / `mov bl, k; xor al, bl` / `not al; xor al, ~k`; SUB: `sub al, k` / `add al, 256-k` / `neg al; add al, k; neg al`)
 - **Loop counter variants** — `inc r9` randomized between `inc r9`, `add r9,1`, `lea r9,[r9+1]`; comparison swapped between `cmp rdx,r9` and `cmp r9,rdx`
-- **Block permutation** — 4 independent setup blocks (RCX/RDX/R10/R11 zeroing) reordered via Fisher-Yates shuffle (24 possible orderings)
-- **XOR key order swap** — random `xorSwapped` flag flips outer key application order; encryptor + decryptor stay in sync via metadata bit
+- **Block permutation** — 4 independent setup blocks (payload length in RDX; R9/R10/R11 cleared) reordered via Fisher-Yates shuffle (24 possible orderings)
+- **XOR key order swap** — random `xorSwapped` flag flips outer key application order; encryptor and decryptor are generated together from the same per-build flag
 
 The CompoundEncrypt cipher (XOR→ROL→ADD→XOR on each byte) maps cleanly to the four-instruction decryptor template. The MutationEngine emits a different variant combination for every step, making static signature matching of the decryptor loop infeasible.
 
@@ -673,9 +686,9 @@ The CompoundEncrypt cipher (XOR→ROL→ADD→XOR on each byte) maps cleanly to 
 | Outer | XTEA-CTR (128-bit) | Runtime-derived base XOR per-build `CryptGenRandom` salt |
 | Inner | CompoundEncrypt (XOR+ROL+ADD+XOR) | Per-build `__rdtsc`-seeded compound key, embedded in decryptor stub |
 
-**Outer XTEA key derivation** (`Xtea_DeriveKey`): the 128-bit key is built at runtime from arithmetic on irrational-number constants (φ, √2, √3, √5, √10 scaled to 32 bits). All five seed constants are themselves split into `volatile` XOR pairs (`A ^ B`) so no plaintext irrational byte sequence appears in `.rdata` — recovery requires running the derivation. No contiguous 16-byte key blob exists in the binary. The final key is `derived_base XOR key_salt`, where `key_salt` is 16 bytes of `CryptGenRandom` output stored in `.rsrc` — every build produces a unique keystream.
+**Outer XTEA key derivation** (`Xtea_DeriveKey`): the 128-bit key is built at runtime from arithmetic on irrational-number constants (φ, √2, √3, √5, √10 scaled to 32 bits). All five seed constants are themselves split into `volatile` XOR pairs (`A ^ B`) so no plaintext irrational constant appears as a 4-byte immediate — recovery requires running the derivation. No contiguous 16-byte key blob exists in the binary. The final key is `derived_base XOR key_salt`, where `key_salt` is 16 bytes of `CryptGenRandom` output stored in `.rsrc` — every build produces a unique keystream.
 
-**Dynamic magic (no static YARA anchor):** the `.rsrc` metadata block ends with `magic = key_salt[0]^key_salt[1]^key_salt[2]^key_salt[3]`. The Stub locates the block by scanning backwards and verifying this invariant — no `0xDEADBEEF` or other fixed constant exists for a YARA rule to anchor on.
+**Dynamic magic (no static YARA anchor):** the `.rsrc` metadata block ends with `magic = key_salt[0]^key_salt[1]^key_salt[2]^key_salt[3]`. The Stub locates the block by scanning backwards and verifying this invariant - there is no fixed metadata magic for a YARA rule to anchor on.
 
 </details>
 
@@ -700,7 +713,7 @@ Disable with `--disable tls`: the bit lives in the metadata and is honoured at r
 <details>
 <summary><b>ETW Patching</b></summary>
 
-`Opsec_PatchEtw()` writes a 3-byte no-op to the first bytes of `EtwEventWrite` in the process ntdll:
+`Opsec_PatchEtw()` writes a 3-byte no-op to the first bytes of **every event-writing export** in the process ntdll: `EtwEventWrite`, `EtwEventWriteEx`, `EtwEventWriteFull`, `EtwEventWriteString`, `EtwEventWriteTransfer` and `EtwEventWriteNoRegistration`. `EtwEventWrite` is the primary (failure aborts the step); the others are best-effort. `StartScenario`/`EndScenario` are left alone.
 
 ```asm
 ; After patch:
@@ -732,13 +745,13 @@ Callers treat `E_INVALIDARG` as "bad input", not "malicious" — no alert path f
 <details>
 <summary><b>Block non-Microsoft DLLs — blockdlls</b></summary>
 
-Right after payload extraction (before evasion checks), `Loader_BlockDlls()` sets `SetProcessMitigationPolicy(ProcessSignaturePolicy, MicrosoftSignedOnly)`. From that point the OS refuses to load any DLL that is not Microsoft-signed **into the loader process** — EDR userland agents injected via `LoadLibrary` (in-process scanners, hooking DLLs) are turned away. The policy is one-way and survives for the process lifetime; it covers both the module-stomp DLLs (all System32, MS-signed) and anything the payload later loads.
+Right after payload extraction (before evasion checks), when `--blockdlls` is given, `Loader_BlockDlls()` sets `SetProcessMitigationPolicy(ProcessSignaturePolicy, MicrosoftSignedOnly)`. From that point the OS refuses to load any DLL that is not Microsoft-signed **into the loader process** — EDR userland agents injected via `LoadLibrary` (in-process scanners, hooking DLLs) are turned away. The policy is one-way and survives for the process lifetime; it covers both the module-stomp DLLs (all System32, MS-signed) and anything the payload later loads.
 
 Two implementation notes:
 - The API is resolved from **kernelbase.dll**, never kernel32 — kernel32 exposes `SetProcessMitigationPolicy` only as a *forwarder string* (`api-ms-win-core-...`), so a naive export walk returns a pointer to ASCII text (crash at call time).
 - `DynamicCodePolicy` is deliberately **not** set — it would kill the loader's own module-stomping writes.
 
-**Tradeoff:** payloads that `LoadLibrary` non-Microsoft-signed DLLs (custom plugin DLLs dropped next to the output, third-party dependencies) will fail those loads. Disable with `--disable blockdlls` for such payloads. `Get-ProcessMitigation` does not display runtime-set signature policy (cmdlet blind spot) — verify via the API return value or by attempting an unsigned `LoadLibrary`.
+**Tradeoff:** payloads that `LoadLibrary` non-Microsoft-signed DLLs (custom plugin DLLs dropped next to the output, third-party dependencies) will fail those loads. The policy is itself a detectable process mitigation, so it is **opt-in** via `--blockdlls` (default off; `--disable blockdlls` remains as a compatibility no-op). `Get-ProcessMitigation` does not display runtime-set signature policy (cmdlet blind spot) — verify via the API return value or by attempting an unsigned `LoadLibrary`.
 
 </details>
 
@@ -771,10 +784,12 @@ Known residual: no `.text` site references any `__imp_*` slot, so an analyst cou
 <summary><b>PEB Spoofing</b></summary>
 
 `Opsec_SpoofPeb()` rewrites:
-- `PEB.ImageBaseFileName` — process name shown by Process Hacker, etc.
-- `PEB.ImagePathName` and `PEB.CommandLine` — full path visible in process listings
+- `PEB.ProcessParameters->ImagePathName` and `CommandLine` — full path visible in process listings / CRT argument parsing
+- the main module's `LDR_DATA_TABLE_ENTRY.BaseDllName` and `FullDllName` — module enumerators (System Informer, EDR sensors) and `GetModuleFileNameW(NULL)`
 - `PEB.BeingDebugged = 0`, `PEB.NtGlobalFlag = 0` — anti-debug flags
 - `ProcessHeap.Flags = 2`, `ProcessHeap.ForceFlags = 0` — heap debug flags
+
+`RunPE` intentionally does **not** rewrite the main LDR entry's `DllBase`/`SizeOfImage`: `LdrpModuleBaseAddressIndex` keys on those fields live, so changing them desyncs `RtlPcToFileHeader` / `GetModuleHandleExW(FROM_ADDRESS)`. The names are spoofed and the payload base is exposed through `PEB->ImageBaseAddress`; enumerators may still see the packed image's base/size under the fake name.
 
 The spoof filename is set via `--spoof-name`. If omitted, Builder picks randomly from a pool of 9 common System32 processes (`RuntimeBroker.exe`, `SgrmBroker.exe`, `WmiPrvSE.exe`, `SearchIndexer.exe`, `taskhostw.exe`, `spoolsv.exe`, `wlrmdr.exe`, `WMPDMC.exe`, `hvix64.exe`) using `CryptGenRandom`.
 
@@ -832,7 +847,7 @@ Optional Phase 11 post-build step that copies three cosmetic attributes from a d
 <details>
 <summary><b>Authenticode signing — <code>--pfx</code></b></summary>
 
-Optional post-build step. When `--pfx` is supplied, Builder signs the packed output via `mssign32!SignerSignEx2` (resolved at runtime — no link-time `mssign32` dependency, no `signtool.exe` on the operator workstation). Signing runs as Phase 9 after `BuildInfectedPE` returns, because writing the signature rewrites `IMAGE_DIRECTORY_ENTRY_SECURITY` and recalculates the PE checksum; any later resource edit would invalidate the signature.
+Optional post-build step. When `--pfx` is supplied, Builder signs the packed output via `mssign32!SignerSignEx2` (resolved at runtime — no link-time `mssign32` dependency, no `signtool.exe` on the operator workstation). Signing runs as Phase 12, after `BuildInfectedPE` (10) and the later resource phases (10.5, 11, 11.5), because writing the signature rewrites `IMAGE_DIRECTORY_ENTRY_SECURITY` and recalculates the PE checksum; any later resource edit would invalidate the signature.
 
 The PFX is imported with `PKCS12_NO_PERSIST_KEY | PKCS12_PREFER_CNG_KSP | PKCS12_INCLUDE_EXTENDED_PROPERTIES`. `NO_PERSIST_KEY` keeps the private key resident in memory only — no key container file written under `%APPDATA%\Microsoft\Crypto`, which would otherwise tie the operator's workstation to the signed sample. `PREFER_CNG_KSP` is required for modern PFXs (PowerShell `New-SelfSignedCertificate`, OpenSSL ≥3.x); without it `SignerSignEx2` fails with `NTE_BAD_TYPE` (`0x8009000A`). Digest is SHA-256.
 
@@ -858,9 +873,9 @@ At runtime Stub enumerates `RT_RCDATA` with `EnumResourceNamesW` and takes the o
 ```
 [EntropyCodec-shaped XTEA blob — blobSize*2 bytes, ~4.58 bits/byte]
 [key_salt        : 16 bytes]  per-build random XTEA salt (4 x DWORD)
-[dll_idx0        :  1 byte ]  index into g_DllPool (module stomping target 1)
-[dll_idx1        :  1 byte ]  index into g_DllPool (module stomping target 2)
-[dll_idx2        :  1 byte ]  index into g_DllPool (module stomping target 3)
+[dll_idx0        :  1 byte ]  index into the stub's XOR-encoded DLL pool (target 1)
+[dll_idx1        :  1 byte ]  index into the stub's XOR-encoded DLL pool (target 2)
+[dll_idx2        :  1 byte ]  index into the stub's XOR-encoded DLL pool (target 3)
 [pad             :  1 byte ]  alignment (0x00)
 [origSize        :  4 bytes]  original decompressed PE size (ULONG)
 [stubSize        :  4 bytes]  mutated ASM decryptor size (DWORD)
@@ -878,7 +893,7 @@ At runtime Stub enumerates `RT_RCDATA` with `EnumResourceNamesW` and takes the o
 Total: 280 bytes  (kMagicOffset = 276)
 ```
 
-`flags` bits (see `Engine/OpsecFlags.h`): OPSEC 0–5, evasion/unhook 6–16, `PAYLOAD_FLAG_IS_SHELLCODE` (17), `OPSEC_FLAG_NO_AMSI` (18), `OPSEC_FLAG_NO_BLOCKDLLS` (19), `OPSEC_FLAG_SHOW_CONSOLE` (20), `PAYLOAD_FLAG_AMSI_PATCH` (21).
+`flags` bits (see `Engine/OpsecFlags.h`): OPSEC 0–5, evasion/unhook 6–16, `PAYLOAD_FLAG_IS_SHELLCODE` (17), `OPSEC_FLAG_NO_AMSI` (18), `OPSEC_FLAG_NO_BLOCKDLLS` (19), `OPSEC_FLAG_SHOW_CONSOLE` (20), `PAYLOAD_FLAG_AMSI_PATCH` (21), `OPSEC_FLAG_PAYLOAD_STOMP` (22), `OPSEC_FLAG_UNHOOK_ALL` (23).
 
 No fixed value exists anywhere in the block — every field is either random (key_salt, magic) or build-specific. The RT_RCDATA ID is also per-build. YARA cannot anchor on a static byte sequence or a fixed resource ID.
 
@@ -890,7 +905,7 @@ No fixed value exists anywhere in the block — every field is either random (ke
 
 ## Module Stomping DLL Pool
 
-Builder `--preset` selects 3 DLL indices stored in `.rsrc`. Stub resolves names from `g_DllPool` at runtime — no DLL name appears in the payload or metadata.
+Builder `--preset` selects 3 DLL indices stored in `.rsrc`. Stub decodes the names from the XOR-0x5A tables at runtime — no DLL name appears in the payload or metadata.
 
 <details>
 <summary>DLL pool table</summary>
@@ -954,7 +969,7 @@ PolyEngine/
     ├── Structs.h            — NT structs (no DDK)
     ├── Syscalls.c/h         — FreshyCalls SSN sort, syscall;ret trampoline in ntdll .text
     ├── TlsCallback.c        — pre-EP anti-debug, sets a flag (EntryPoint decides)
-    ├── Unhooker.c/h         — optional \KnownDlls\ .text restore (--unhook)
+    ├── Unhooker.c/h         - optional \KnownDlls\ .text restore (--unhook / --unhook-all)
     └── StackSpoof.c/h       — gadget pool + per-call synthetic stack configs
 └── GUI/                     — native dashboard over Builder.exe (Win32 + OpenGL3 + Dear ImGui, no deps)
     ├── src/                 — app state, services (ArgBuilder/Runner/stores), screens, theme, JSON parser

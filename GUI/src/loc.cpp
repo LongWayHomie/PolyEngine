@@ -23,7 +23,7 @@ static const std::map<std::string, std::string> kEn = {
     {"Build.Subtitle", "Map Builder.exe flags to a form, build, and inspect the output."},
     {"Build.InputPath", "Input payload (.exe / .dll / .bin)"},
     {"Build.OutputPath", "Output executable"},
-    {"Build.StubPath", "Loader stub (optional \u2014 default: random stub_v0\u2026v3)"},
+    {"Build.StubPath", "Loader stub (optional \u2014 default: random stub_v0\u2026v19)"},
     {"Build.LoaderSection", "Loader"},
     {"Build.Preset", "Module stomping preset"},
     {"Build.Overload", "Module overloading (--overload) \u2014 NtCreateSection/NtMapViewOfSection, not in PEB LDR"},

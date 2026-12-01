@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 BOOL Unhook_RestoreAll(void);
+BOOL Unhook_RestoreAllDeep(void);
 
 #ifdef __cplusplus
 }

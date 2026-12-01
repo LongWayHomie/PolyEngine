@@ -21,6 +21,12 @@ cl /nologo /O1 /MT /W3 "$src\dll_marker.c" user32.lib /LD /Fe:dll_marker.dll
 if errorlevel 1 exit /b 2
 cl /nologo /O1 /MT /W3 "$src\exe_gui.c" user32.lib /link /SUBSYSTEM:WINDOWS /ENTRY:WinMainCRTStartup /Fe:exe_gui.exe
 if errorlevel 1 exit /b 3
+cl /nologo /O1 /MT /W3 "$src\image_type_probe.c" /Fe:image_probe.exe
+if errorlevel 1 exit /b 4
+cl /nologo /O1 /MT /W3 "$src\mitigation_probe.c" /Fe:mitigation_probe.exe
+if errorlevel 1 exit /b 5
+cl /nologo /O1 /MT /W3 "$src\peb_probe.c" /Fe:peb_probe.exe
+if errorlevel 1 exit /b 6
 exit /b 0
 "@ | Set-Content -Path $bat -Encoding ASCII
 

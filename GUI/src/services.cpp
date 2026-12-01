@@ -136,7 +136,7 @@ bool iequals(const std::string& a, const std::string& b) {
 
 // ── DisableTokens ──────────────────────────────────────────────────────────────
 
-const std::vector<std::string> kOpsecTokens = {"etw", "amsi", "blockdlls", "spoofing", "peb", "tls"};
+const std::vector<std::string> kOpsecTokens = {"etw", "amsi", "spoofing", "peb", "tls"};
 const std::vector<std::string> kSandboxTokens =
     {"hammer", "debugger", "api-emu", "exec-ctrl", "sleep-fwd", "uptime", "cpu", "screen", "files"};
 
@@ -200,6 +200,9 @@ std::vector<std::string> buildArguments(const BuildConfig& cfg) {
         }
         addFlag(args, "--disable", tokens);
     }
+
+    /* Emit after --disable so "--disable all" cannot silently turn it off. */
+    if (cfg.blockdlls) args.push_back("--blockdlls");
 
     if (!trimWhitespace(cfg.pfxPath).empty()) addFlag(args, "--pfx", cfg.pfxPath);
     if (!cfg.pfxPassword.empty()) addFlag(args, "--pfx-pass", cfg.pfxPassword);
@@ -607,6 +610,7 @@ static JsonPtr configToJson(const BuildConfig& c) {
     o->set("Overload", JsonValue::makeBool(c.overload));
     o->set("KeepAlive", JsonValue::makeBool(c.keepAlive));
     o->set("Unhook", JsonValue::makeBool(c.unhook));
+    o->set("Blockdlls", JsonValue::makeBool(c.blockdlls));
     o->set("ShowConsole", JsonValue::makeBool(c.showConsole));
     o->set("ExportName", JsonValue::makeString(c.exportName));
     o->set("ExportArg", JsonValue::makeString(c.exportArg));
@@ -642,12 +646,19 @@ static void jsonToConfig(const JsonValue* j, BuildConfig& c) {
     if (auto* v = j->get("SleepFwdMs")) c.sleepFwdMs = (int)v->asNumber();
     if (auto* v = j->get("UptimeMin")) c.uptimeMin = (int)v->asNumber();
     if (auto* v = j->get("HammerS")) c.hammerS = (int)v->asNumber();
+    bool hadBlockdllsToken = false;
     if (auto* v = j->get("DisabledTokens")) {
         c.disabledTokens.clear();
-        if (v->type == JsonType::Array)
-            for (const auto& t : v->arr)
-                c.disabledTokens.push_back(t->asString());
+        if (v->type == JsonType::Array) {
+            for (const auto& t : v->arr) {
+                std::string tok = t->asString();
+                if (iequals(tok, "blockdlls")) { hadBlockdllsToken = true; continue; }
+                c.disabledTokens.push_back(tok);
+            }
+        }
     }
+    if (auto* v = j->get("Blockdlls")) c.blockdlls = v->asBool();
+    else c.blockdlls = !hadBlockdllsToken;   // legacy profiles defaulted to enabled
     if (auto* v = j->get("PfxPath")) c.pfxPath = v->asString();
     if (auto* v = j->get("TsUrl")) c.tsUrl = v->asString();
     if (auto* v = j->get("CloneMetaPath")) c.cloneMetaPath = v->asString();

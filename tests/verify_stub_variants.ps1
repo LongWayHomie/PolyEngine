@@ -38,8 +38,9 @@ New-Item -ItemType Directory -Force -Path $outDir, $markerDir | Out-Null
 
 # Uptime/screen/recent-files are lab-environment checks, and the hammer delay is
 # pure wall clock - drop them so a variant that never reaches the payload still
-# gets reported as a failure instead of a timeout.
-$args = @('--disable', 'uptime,screen,files,hammer')
+# gets reported as a failure instead of a timeout. --overload exercises the
+# ModuleOverload_Alloc path on every seed (run_matrix covers the stomp path).
+$args = @('--disable', 'uptime,screen,files,hammer', '--overload')
 
 $results = @()
 foreach ($stub in $stubs) {
@@ -72,8 +73,12 @@ foreach ($stub in $stubs) {
         continue
     }
 
-    $content = Get-Content $marker.FullName -Raw
-    $status = if ($content -match 'POLYENGINE_EXE_OK') { 'PASS' } else { 'BAD_CONTENT' }
+    $content = $null
+    for ($i = 0; $i -lt 5 -and $null -eq $content; $i++) {
+        try { $content = Get-Content $marker.FullName -Raw -ErrorAction Stop }
+        catch { Start-Sleep -Milliseconds 100 }
+    }
+    $status = if ($content -and $content -match 'POLYENGINE_EXE_OK') { 'PASS' } else { 'BAD_CONTENT' }
     $results += [pscustomobject]@{ Stub = $stub.Name; Status = $status; Detail = '' }
 }
 

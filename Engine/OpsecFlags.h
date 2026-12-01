@@ -5,9 +5,8 @@
  * OPSEC technique flags embedded in the .rsrc metadata block.
  * Builder sets them based on CLI options; Stub reads them at runtime.
  *
- * OPSEC_FLAG_NO_TLS is the exception: it is consumed by Builder to patch
- * the TLS guard byte in stub.bin before embedding.  The Stub never reads it
- * (TLS callbacks fire before EntryPoint, before resource parsing).
+ * OPSEC_FLAG_NO_TLS is a runtime flag read by the Stub after the metadata is
+ * parsed; Builder never patches the stub for it.
  */
 
 #define OPSEC_FLAG_NO_ETW           (1u << 0)  /* skip Opsec_PatchEtw()              */
@@ -83,5 +82,22 @@
  * a COM descriptor directory (.NET assembly), or when --amsi forces it.
  * -------------------------------------------------------------------------- */
 #define PAYLOAD_FLAG_AMSI_PATCH  (1u << 21)  /* patch AmsiScanBuffer at runtime */
+
+/* ── Payload image backing (bit 22) ─────────────────────────────────────────
+ *
+ * Opt-in via --payload-stomp. Instead of NtAllocateVirtualMemory (MEM_PRIVATE
+ * RX image), map a pool DLL with NtCreateSection(SEC_IMAGE) and copy the
+ * payload into that view: the payload runs from MEM_IMAGE backed by a system
+ * DLL on disk. Falls back to the private mapping when no host fits.
+ * -------------------------------------------------------------------------- */
+#define OPSEC_FLAG_PAYLOAD_STOMP (1u << 22)  /* run payload from a host DLL image */
+
+/* ── Deep unhook (bit 23) ───────────────────────────────────────────────────
+ *
+ * Opt-in via --unhook-all (implies --unhook). Restores .text of every mapped
+ * module that exists in \KnownDlls\, not just ntdll/kernel32/kernelbase.
+ * .rdata/EAT hooks and hardware breakpoints are out of scope.
+ * -------------------------------------------------------------------------- */
+#define OPSEC_FLAG_UNHOOK_ALL     (1u << 23)  /* restore every KnownDlls module */
 
 #endif /* OPSEC_FLAGS_H */

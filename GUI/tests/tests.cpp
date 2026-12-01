@@ -47,6 +47,15 @@ TEST_SUITE(ArgBuilderDisableTokens) {
     CHECK_EQ(buildCommandLine(cfg), std::string("a.exe b.exe --disable etw,tls"));
 }
 
+TEST_SUITE(ArgBuilderBlockdlls) {
+    BuildConfig cfg;
+    cfg.inputPath = "a.exe";
+    cfg.outputPath = "b.exe";
+    CHECK_EQ(buildCommandLine(cfg), std::string("a.exe b.exe"));
+    cfg.blockdlls = true;
+    CHECK_EQ(buildCommandLine(cfg), std::string("a.exe b.exe --blockdlls"));
+}
+
 TEST_SUITE(ArgBuilderDisableAllCollapses) {
     BuildConfig cfg;
     cfg.inputPath = "a.exe";

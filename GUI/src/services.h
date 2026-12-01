@@ -29,7 +29,7 @@ std::vector<ValidationIssue> validateConfig(const BuildConfig& cfg);
 std::optional<BuildEvent> parseOutputLine(const std::string& rawLine);
 
 // ── DisableTokens ─────────────────────────────────────────────────────────────
-extern const std::vector<std::string> kOpsecTokens;   // etw, amsi, blockdlls, spoofing, peb, tls
+extern const std::vector<std::string> kOpsecTokens;   // etw, amsi, spoofing, peb, tls (blockdlls is a positive switch)
 extern const std::vector<std::string> kSandboxTokens; // hammer, debugger, api-emu, exec-ctrl, sleep-fwd, uptime, cpu, screen, files
 std::vector<std::string> allTokens();
 

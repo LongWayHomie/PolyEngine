@@ -2,6 +2,12 @@
 
 #include <Windows.h>
 
+/* Per-binary index 0..19 (PolyInnerVariant). POLY_VARIANT picks the OPSEC
+ * phase order; POLY_SEED drives additional code-path diversity below. */
+#ifndef POLY_SEED
+#define POLY_SEED 0
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -38,6 +44,20 @@ int custom_rand(void);
 #else
 #define LOADER_EXIT(code) ((UINT)0)
 #endif
+
+/* Soft-fail protection-restore diagnostics.
+ * A failed NtProtect restore leaves the patched page writable; aborting would
+ * turn an OPSEC degradation into a failed run, so the loader continues and
+ * records the event here. The mask is inspectable in a Debug build. */
+#define OPSEC_DIAG_ETW_RESTORE_FAIL       (1u << 0)
+#define OPSEC_DIAG_UNHOOK_RESTORE_FAIL    (1u << 1)
+#define OPSEC_DIAG_PE_SECTION_PROT_FAIL   (1u << 2)
+#define OPSEC_DIAG_PE_HEADER_RO_FAIL      (1u << 3)
+#define OPSEC_DIAG_AMSI_RESTORE_FAIL      (1u << 4)
+#define OPSEC_DIAG_PAYLOAD_STOMP_FALLBACK (1u << 5)
+#define OPSEC_DIAG_ETW_SECONDARY_FAIL     (1u << 6)
+#define OPSEC_DIAG_UNHOOK_DEEP_EMPTY     (1u << 7)
+extern volatile DWORD g_OpsecDiag;
 
 #ifdef __cplusplus
 }

