@@ -114,9 +114,10 @@ HMODULE GetModuleHandleH(DWORD dwModuleHash) {
  *  string instead of code.  Returning that RVA as-is makes the caller
  *  execute ASCII — so forwarders are followed: the module part is hashed
  *  (wide Djb2, same as GetModuleHandleH's PEB walk), the function part is
- *  matched by exact name in the target module's EAT.  No DLL loads are
- *  triggered here — forwarder targets we care about (ntdll/kernelbase)
- *  are always mapped; anything else returns NULL and the caller soft-fails.
+ *  matched by exact name in the target module's EAT. API-set contracts
+ *  (api-ms-win-* / ext-ms-*) are virtual: they are mapped with LoadLibraryW
+ *  and resolved through GetProcAddress on the API-set handle; other
+ *  forwarder targets must already be in the PEB or the caller soft-fails.
  * ========================================================================= */
 
 /* Exact-name EAT walk — used after following a forwarder, where the target
@@ -158,10 +159,7 @@ static FARPROC ResolveForwarder(const char* pFwdString) {
     modA[m] = '\0';
     for (int i = 0; i <= m; i++) modW[i] = (wchar_t)(unsigned char)modA[i];
 
-    SIZE_T modLen = custom_strlen(modA);
-    int isApiSet =
-        (modLen >= 11 && custom_memcmp(modA, "api-ms-win-", 11) == 0) ||
-        (modLen >= 7 && custom_memcmp(modA, "ext-ms-", 7) == 0);
+    int isApiSet = custom_is_api_set(modA);
 
     HMODULE hTarget = GetModuleHandleH(HashStringDjb2W(modW));
 

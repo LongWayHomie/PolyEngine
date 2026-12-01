@@ -154,10 +154,7 @@ static FARPROC RunPE_FollowForwarder(PBYTE pBase, DWORD frva, int depth) {
      * forwards to api-ms-win-core-processthreads-l1-1-1, which LoadLibraryW
      * maps to KERNEL32 again — walking that EAT loops on the same forwarder.
      * GetProcAddress on the API-set handle performs the schema resolution. */
-    SIZE_T modLen = custom_strlen(modName);
-    int isApiSet =
-        (modLen >= 11 && custom_memcmp(modName, "api-ms-win-", 11) == 0) ||
-        (modLen >= 7  && custom_memcmp(modName, "ext-ms-", 7) == 0);
+    int isApiSet = custom_is_api_set(modName);
     if (isApiSet) {
         typedef FARPROC (WINAPI *pfnGetProcAddress_t)(HMODULE, LPCSTR);
         HMODULE hRes = GetModuleHandleH(g_Hash_kernel32);

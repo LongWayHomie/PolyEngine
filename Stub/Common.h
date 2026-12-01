@@ -32,6 +32,10 @@ SIZE_T custom_wcslen(const wchar_t* str);
 int custom_wcsicmp(const wchar_t* s1, const wchar_t* s2);
 int custom_strcmp(const char* s1, const char* s2);
 
+/* TRUE when an import-module name is an API-set contract (api-ms-win-* /
+ * ext-ms-*). Prefixes are XOR-encoded in .rdata — no plaintext anchor. */
+BOOL custom_is_api_set(const char* name);
+
 /* Custom random number generator XORshift */
 void custom_srand(unsigned int seed);
 int custom_rand(void);

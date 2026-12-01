@@ -85,6 +85,31 @@ int custom_strcmp(const char* s1, const char* s2) {
     return *(const unsigned char*)s1 - *(const unsigned char*)s2;
 }
 
+/* XOR-0x5A encoded prefixes ("api-ms-win-", "ext-ms-"). */
+static const BYTE kApiSetPrefixEnc[] = {
+    0x3B,0x2A,0x33,0x77,0x37,0x29,0x77,0x2D,0x33,0x34,0x77
+};
+static const BYTE kExtMsPrefixEnc[] = {
+    0x3F,0x22,0x2E,0x77,0x37,0x29,0x77
+};
+
+BOOL custom_is_api_set(const char* name) {
+    SIZE_T len = custom_strlen(name);
+    char prefix[11];
+
+    if (len >= sizeof(kApiSetPrefixEnc)) {
+        for (int i = 0; i < (int)sizeof(kApiSetPrefixEnc); i++)
+            prefix[i] = (char)(kApiSetPrefixEnc[i] ^ 0x5A);
+        if (custom_memcmp(name, prefix, sizeof(kApiSetPrefixEnc)) == 0) return TRUE;
+    }
+    if (len >= sizeof(kExtMsPrefixEnc)) {
+        for (int i = 0; i < (int)sizeof(kExtMsPrefixEnc); i++)
+            prefix[i] = (char)(kExtMsPrefixEnc[i] ^ 0x5A);
+        if (custom_memcmp(name, prefix, sizeof(kExtMsPrefixEnc)) == 0) return TRUE;
+    }
+    return FALSE;
+}
+
 /* 
  * =========================================================================
  *  Simple PRNG (XORshift) replacing functions from <stdlib.h>.

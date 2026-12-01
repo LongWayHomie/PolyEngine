@@ -544,7 +544,7 @@ Output.exe (= stub_v* variant + StubMorph + .rsrc payload)
   ├── Loader_InitSyscalls      — FreshyCalls SSN sort + InitNtApi (HellsHall bind)
   ├── Loader_OpsecPhase        — order depends on POLY_VARIANT (0..3):
   │     Unhook / StackSpoof_Init / PatchEtw / PatchAmsi / XTEA decrypt / SpoofPeb
-  │     (HellsHall.asm + g_Spoof* layout identical in every variant)
+  │     (g_Spoof* layout/ABI identical; HellsHall code shapes vary with POLY_SEED)
   ├── Loader_DecryptExec       — ModuleStomp or ModuleOverload; decryptor RX call (RCX=payload);
   │                               LZNT1 decompress; restore stomped .text
   └── Loader_RunPayload        — StackSpoof_Cleanup then RunPE (PE) or RX+call (shellcode);
@@ -562,7 +562,7 @@ Output.exe (= stub_v* variant + StubMorph + .rsrc payload)
 
 Stub Release|x64 builds **20** loaders via MSBuild, on two independent axes. `POLY_VARIANT = i % 4` picks the OPSEC phase order; a `BeforeTargets="Link"` step (`Stub/gen_order_file.ps1`) shuffles the stub's own C-linkage functions and feeds `link /ORDER:@file`, so each binary also has a different code layout. Measured: **20/20 distinct `.text` hashes**, adjacent variants differ in ~96 % of code-section bytes. Per-variant decoy/island sizes (`PolyIslands.c`) diverge as before. `POLY_SEED` (0..19) also selects semantically equivalent instruction shapes in `HellsHall.asm` and different gadget-scan/config-selection paths in `StackSpoof.c`; the ABI, synthetic-stack layout and `g_Spoof*` data layout stay fixed. Measured: `HellsHall.obj` and `StackSpoof.obj` disassembly are distinct across all 20 seeds. A YARA rule on the semantic core can still match — this raises the cost, it is not full immunity.
 
-Each inner build also receives `POLY_SEED=0..19`. In addition to `/ORDER`, four independent code-path axes diversify the binary: PEB LDR walk direction, SSN sort (insertion vs selection), preset-DLL iteration order and DLL-resolver order. HellsHall/spoof code stays shared by design, so a YARA rule targeting those two modules still matches every variant — this is anti-hash/anti-body diversity, not full polymorphism.
+Each inner build also receives `POLY_SEED=0..19`. In addition to `/ORDER`, four independent code-path axes diversify the loader: PEB LDR walk direction, SSN sort (insertion vs selection), preset-DLL iteration order and DLL-resolver order. HellsHall instruction shapes and StackSpoof scan/selection paths also vary with the seed; the ABI and `g_Spoof*` layout stay fixed. A YARA rule on the semantic core (dispatch/wrinkle chain) can still match — this is anti-hash/anti-body diversity, not full polymorphism.
 
 | Variant | `Loader_OpsecPhase` order |
 |---|---|
@@ -748,7 +748,7 @@ Callers treat `E_INVALIDARG` as "bad input", not "malicious" — no alert path f
 Right after payload extraction (before evasion checks), when `--blockdlls` is given, `Loader_BlockDlls()` sets `SetProcessMitigationPolicy(ProcessSignaturePolicy, MicrosoftSignedOnly)`. From that point the OS refuses to load any DLL that is not Microsoft-signed **into the loader process** — EDR userland agents injected via `LoadLibrary` (in-process scanners, hooking DLLs) are turned away. The policy is one-way and survives for the process lifetime; it covers both the module-stomp DLLs (all System32, MS-signed) and anything the payload later loads.
 
 Two implementation notes:
-- The API is resolved from **kernelbase.dll**, never kernel32 — kernel32 exposes `SetProcessMitigationPolicy` only as a *forwarder string* (`api-ms-win-core-...`), so a naive export walk returns a pointer to ASCII text (crash at call time).
+- The API is resolved from **kernelbase.dll**, never kernel32: kernel32 forwards `SetProcessMitigationPolicy` through an API-set contract, and kernelbase holds the real export. This keeps the security-critical call independent of API-set resolution.
 - `DynamicCodePolicy` is deliberately **not** set — it would kill the loader's own module-stomping writes.
 
 **Tradeoff:** payloads that `LoadLibrary` non-Microsoft-signed DLLs (custom plugin DLLs dropped next to the output, third-party dependencies) will fail those loads. The policy is itself a detectable process mitigation, so it is **opt-in** via `--blockdlls` (default off; `--disable blockdlls` remains as a compatibility no-op). `Get-ProcessMitigation` does not display runtime-set signature policy (cmdlet blind spot) — verify via the API return value or by attempting an unsigned `LoadLibrary`.
@@ -951,7 +951,7 @@ PolyEngine/
 │   ├── DecryptorStub.asm    — 34-byte polymorphic decryptor template
 │   ├── EntropyCodec.c/h     — nibble→text entropy shaping of the .rsrc payload (Builder + Stub)
 │   ├── MutationEngine.c/h   — per-build ASM decryptor mutation (Builder)
-│   ├── NtApi.c/h            — NT API pointer table (Stub binds via HellsHall)
+│   ├── NtApi.c/h            - NT pointer table (NtApi.c Builder-side; Stub binds via StubNtApi.c/HellsHall)
 │   ├── OpsecFlags.h         — OPSEC_FLAG_* + EVASION_FLAG_* + PAYLOAD_FLAG_* bits
 │   ├── PeBuilder.c/h        — PAYLOAD_METADATA (280 B) + .rsrc inject (random RCDATA id, no stub patching)
 │   ├── StubMorph.c/h        — pack-time PE morph: timestamp, section-name profiles, Rich strip, island+tag randomize (Builder only)
@@ -963,7 +963,7 @@ PolyEngine/
     ├── ApiHashing.cpp/h     — Djb2 hash cache, GetProcAddressH, GetModuleHandleH
     ├── Common.c/h           — custom_memcpy/memset/memcmp; LOADER_EXIT (Release→0)
     ├── Evasion.cpp/h        — HammerDelay + RunChecks (sandbox / debugger)
-    ├── HellsHall.asm        — indirect syscall + Moonwalk RSP pivot (deny-list / shared)
+    ├── HellsHall.asm        - indirect syscall + Moonwalk RSP pivot (ABI/layout deny-list; shapes vary with POLY_SEED)
     ├── ModuleStomping.c/h   — ModuleStomp_Alloc / ModuleOverload_Alloc
     ├── Opsec.c/h            — ETW patch, AMSI patch, PEB spoof
     ├── Payload.c/h          — EnumResourceNamesW payload lookup, metadata decrypt, decompress
