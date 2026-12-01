@@ -45,6 +45,9 @@ Payload  (PE/DLL only, silently ignored for shellcode):
   --arg <string>             Argument passed to the export  [max 127 chars]
 
 Evasion  (all ON by default):
+  --amsi                     Patch AmsiScanBuffer even for native payloads
+                             [default: only for .NET assemblies - a native payload
+                              gains nothing and the write is a behavioural signature]
   --spoof-name <exe>         Process name for PEB spoof  [default: random from pool]
                              Pool: RuntimeBroker.exe SgrmBroker.exe WmiPrvSE.exe
                                    SearchIndexer.exe taskhostw.exe spoolsv.exe
@@ -59,14 +62,17 @@ Evasion  (all ON by default):
 
   OPSEC tokens:
     etw         EtwEventWrite patch (ETW telemetry suppression)
-    amsi        AmsiScanBuffer patch (applied only when amsi.dll is already
-                mapped in the process - never loads it)
+    amsi        AmsiScanBuffer patch. Fires only when Builder marked the payload
+                as AMSI-relevant (a .NET assembly, or --amsi) *and* amsi.dll is
+                already mapped in the process - never loads it. A native payload
+                skips it: the write is a behavioural signature that buys nothing.
     blockdlls   ProcessSignaturePolicy MicrosoftSignedOnly (blocks non-MS-signed
                 DLL loads process-wide; payloads that LoadLibrary unsigned DLLs
                 need this disabled)
     spoofing    Call-stack spoofing (SilentMoonwalk RSP pivot)
     peb         PEB path/cmdline spoof
-    tls         TLS anti-debug callback (patches loader stub before embedding)
+    tls         TLS anti-debug callback. Runtime flag only - the callback records
+                detection, EntryPoint kills the process; nothing is patched
 
   Sandbox/debug check tokens:
     hammer      API-hammer timing delay (VirtualAlloc/Free loop)
@@ -509,13 +515,11 @@ Builder.exe
   ├── MutationEngine → unique polymorphic ASM decryptor per build
   ├── CryptGenRandom → per-build XTEA key salt + DLL preset indices
   ├── XTEA-CTR encrypt (outer layer)
-  ├── EntropyEncode (Phase 8.5) — nibble→text shaping, 2x size, ~4.0 bits/byte
+  ├── EntropyEncode (Phase 8.5) — nibble→text shaping, 2x size, ~4.58 bits/byte
   ├── BuildInfectedPE:
-  │     ├── patch TLS guard marker (--disable tls)
-  │     ├── patch g_PayloadResIdMarker → per-build RT_RCDATA ID
-  │     ├── StubMorph_Apply → timestamp, section-name profile, Rich strip, island/tag randomize
+  │     ├── StubMorph_Apply → timestamp, section profile, linker version, Rich synth/strip, island/tag randomize
   │     ├── write stub → output PE
-  │     └── UpdateResource(RT_RCDATA, id) → [encoded blob (blobSize*2) | 280-byte metadata]
+  │     └── UpdateResource(RT_RCDATA, random id) → [encoded blob (blobSize*2) | 280-byte metadata]
   ├── manifest (always: asInvoker or requireAdministrator with --uac)
   ├── (optional) clone-meta
   ├── DecoyImports (Phase 11.5) — synthetic .idata, benign kernel32 imports
@@ -565,7 +569,7 @@ Cost: ~26 s on 16 cores, ~130 s single-threaded. If `/Gy` is ever disabled, `/OR
 <details>
 <summary><b>Pack-time StubMorph</b></summary>
 
-After TLS/ResID marker patches and before writing the output PE, `StubMorph_Apply` (`Engine/StubMorph.c`) mutates the chosen loader image in-place:
+Before writing the output PE, `StubMorph_Apply` (`Engine/StubMorph.c`) mutates the chosen loader image in-place:
 
 - plausible `TimeDateStamp` drawn from **[now−5y, now]** — a fully random DWORD can land in the future, which is a heuristic flag
 - toolchain-profile section names (MSVC / MinGW / Delphi / NSIS style, picked per build; skips `.rsrc`, `.reloc`, `.tls`, `.CRT`) — random 8-char names would trip UPX-style packer heuristics
@@ -574,7 +578,7 @@ After TLS/ResID marker patches and before writing the output PE, `StubMorph_Appl
 - clear `IMAGE_DIRECTORY_ENTRY_DEBUG` + PE checksum (a real checksum is written back at the final Step 13 on every build)
 - rewrite POLY island pads (`50 4C 59 A0` … `AF` markers in `PolyIslands.c`, incl. the `g_PolyDecoy` island) with random bytes of the **same length**, then randomize the tag markers themselves — no `PLY` pattern or fixed decoy content survives into the output PE; no PE growth, no reloc fixups
 
-Does not touch HellsHall, spoof globals, or marker tags used by TLS/ResID patching.
+Does not touch HellsHall, spoof globals, or the POLY island tags beyond randomizing them.
 
 </details>
 
@@ -678,7 +682,7 @@ The CompoundEncrypt cipher (XOR→ROL→ADD→XOR on each byte) maps cleanly to 
 <details>
 <summary><b>TLS Callback Anti-Debug</b></summary>
 
-The Windows Loader invokes TLS callbacks from `.CRT$XLB` **before `AddressOfEntryPoint`** receives control — before any payload is in memory. At that moment the environment is probed with zero external API dependencies (only CPU intrinsics and direct PEB reads):
+The Windows Loader invokes the callback registered in `_tls_used.AddressOfCallBacks` **before `AddressOfEntryPoint`** receives control — before any payload is in memory. At that moment the environment is probed with zero external API dependencies (only CPU intrinsics and direct PEB reads):
 
 | Check | PEB / Heap field | Detection condition |
 |---|---|---|
@@ -687,9 +691,9 @@ The Windows Loader invokes TLS callbacks from `.CRT$XLB` **before `AddressOfEntr
 | Heap Flags | `ProcessHeap+0x70` (x64) | value != 2 (HEAP_GROWABLE) |
 | Heap ForceFlags | `ProcessHeap+0x74` (x64) | value != 0 |
 
-On detection: `__fastfail(FAST_FAIL_FATAL_APP_EXIT)` — bypasses all user-mode exception handlers (VEH, SEH, UnhandledExceptionFilter). WER records `STATUS_STACK_BUFFER_OVERRUN (c0000409)`, indistinguishable from a legitimate memory-safety crash.
+On detection the callback does **not** crash: it sets `g_TlsDebugDetected` (a single `.data` flag, no API calls, no `__fastfail`). `EntryPoint` reads the flag right after the metadata is parsed and exits with `Loader_Die(45)` — same observable outcome as a normal termination, without a `c0000409` dump that would be a signature of this loader.
 
-Can be disabled at build time with `--disable tls`. Builder patches a 5-byte marker in the loader stub to neutralize the callback before embedding.
+Disable with `--disable tls`: the bit lives in the metadata and is honoured at runtime, so the same stub binary covers both behaviours — nothing is patched at pack time.
 
 </details>
 
@@ -721,7 +725,7 @@ C3               ret
 
 Callers treat `E_INVALIDARG` as "bad input", not "malicious" — no alert path fires. Applied through the same HellsHall NtProtect RX→RW→RX pattern as the ETW patch, immediately after it in every `POLY_VARIANT` order.
 
-**Patch only if already mapped:** `amsi.dll` is loaded into the process by AV/Defender before `EntryPoint` runs. If it is *not* present, the patch is skipped entirely — the loader never calls `LoadLibrary("amsi.dll")`, because an on-demand load would leave a fresh, timestamped IOC in the PEB LDR list. Soft-fail: a failed patch never kills payload delivery. Disable with `--disable amsi`.
+**Two gates before it fires.** Builder sets `PAYLOAD_FLAG_AMSI_PATCH` only when the payload carries a COM descriptor directory (a .NET assembly) or when `--amsi` forces it — a native payload gains nothing from the patch and the write itself is what Defender signatures (`Behavior:Win32/AMSI_Patch_T.B12/B13`). Then, at runtime, `amsi.dll` must already be loaded into the process by AV/Defender before `EntryPoint` runs. If it is *not* present, the patch is skipped entirely — the loader never calls `LoadLibrary("amsi.dll")`, because an on-demand load would leave a fresh, timestamped IOC in the PEB LDR list. Soft-fail: a failed patch never kills payload delivery. Disable outright with `--disable amsi`.
 
 </details>
 
@@ -741,9 +745,9 @@ Two implementation notes:
 <details>
 <summary><b>Entropy shaping — nibble-to-text payload resource</b></summary>
 
-A raw XTEA blob sits at ~7.99 bits/byte — the classic *high-entropy resource* heuristic that static scanners flag instantly. `Engine/EntropyCodec.c` maps every byte to **two symbols of a 16-letter lowercase ASCII alphabet** between the XTEA pass (Builder Phase 8.5) and the `.rsrc` write. The alphabet is **per-build**, not a compile-time constant: `EntropyDeriveAlphabet` draws an ordered 16-of-26 subset from `a-z` via partial Fisher-Yates, seeded by `key_salt` (a fixed alphabet would be a cross-sample fingerprint — one charset-regex retro-hunt would match every build):
+A raw XTEA blob sits at ~7.99 bits/byte — the classic *high-entropy resource* heuristic that static scanners flag instantly. `Engine/EntropyCodec.c` maps every byte to **two symbols of a 24-symbol alphabet** drawn from a 37-symbol pool (`a-z` + `0-9` + space), between the XTEA pass (Builder Phase 8.5) and the `.rsrc` write. The alphabet is **per-build**, not a compile-time constant: `EntropyDeriveAlphabet` draws the subset via partial Fisher-Yates, seeded by `key_salt` (a fixed alphabet would be a cross-sample fingerprint — one charset-regex retro-hunt would match every build):
 
-- `.rsrc` payload entropy drops from ~7.8 to **~4.0 bits/byte**, visually and statistically indistinguishable from text/config data
+- `.rsrc` payload entropy drops from ~7.8 to **~4.58 bits/byte**, visually and statistically indistinguishable from text/config data — and unlike the older 16-lowercase-letter codec it contains digits and spaces, so a `[a-z]{4096,}` regex no longer matches the whole resource
 - cost: 2x resource size
 - `metadata.blobSize` keeps the **decoded** size; the resource physically holds `blobSize*2` encoded bytes immediately before the metadata block
 - Stub derives the identical alphabet from `key_salt` in the metadata and decodes in `GetPayloadFromResource` (`EntropyDecode`, 256-byte reverse table on stack) into the same RW buffer XTEA then decrypts in place — no extra allocation, no crypto change
@@ -842,18 +846,17 @@ The PFX is imported with `PKCS12_NO_PERSIST_KEY | PKCS12_PREFER_CNG_KSP | PKCS12
 
 Resource payload is **not** fixed at ID 101. At pack time Builder:
 
-1. Draws a `WORD` RT_RCDATA ID via `CryptGenRandom` in range `0x0100..0x7EFF`
-2. Patches LE bytes at `g_PayloadResIdMarker[4..5]` in the loader stub (tag `{0xB1,0x0B,0x1D,0xE0}` in `Payload.c`; unpatched default = 101)
-3. Runs `StubMorph_Apply` on the stub image
-4. Writes `UpdateResource(RT_RCDATA, id)` = `[EntropyCodec-shaped XTEA blob (blobSize*2 bytes) | PAYLOAD_METADATA (280 bytes)]`
+1. Draws a `WORD` RT_RCDATA ID via `CryptGenRandom` in range `0x0100..0x7EFF` — nothing in the stub is patched, the ID only has to be unique in the output
+2. Runs `StubMorph_Apply` on the stub image
+3. Writes `UpdateResource(RT_RCDATA, id)` = `[EntropyCodec-shaped XTEA blob (blobSize*2 bytes) | PAYLOAD_METADATA (280 bytes)]`
 
-At runtime Stub reads the marker and calls `FindResourceW` with that ID. The metadata block is located by scanning backwards from the end of the resource (up to 128 bytes, tolerating `UpdateResource` alignment padding) and verifying `magic == XOR(key_salt[0..3])`.
+At runtime Stub enumerates `RT_RCDATA` with `EnumResourceNamesW` and takes the only entry (CloneMeta never copies RCDATA, so there is exactly one). The metadata block is located by scanning backwards from the end of the resource (up to 128 bytes, tolerating `UpdateResource` alignment padding) and verifying `magic == XOR(key_salt[0..3])`. `Builder.exe --verify <file>` checks the same invariant offline.
 
 <details>
 <summary>Field-by-field layout</summary>
 
 ```
-[EntropyCodec-shaped XTEA blob — blobSize*2 bytes, ~4.0 bits/byte]
+[EntropyCodec-shaped XTEA blob — blobSize*2 bytes, ~4.58 bits/byte]
 [key_salt        : 16 bytes]  per-build random XTEA salt (4 x DWORD)
 [dll_idx0        :  1 byte ]  index into g_DllPool (module stomping target 1)
 [dll_idx1        :  1 byte ]  index into g_DllPool (module stomping target 2)
@@ -875,7 +878,7 @@ At runtime Stub reads the marker and calls `FindResourceW` with that ID. The met
 Total: 280 bytes  (kMagicOffset = 276)
 ```
 
-`flags` bits (see `Engine/OpsecFlags.h`): OPSEC 0–5, evasion/unhook 6–16, `PAYLOAD_FLAG_IS_SHELLCODE` (17), `OPSEC_FLAG_NO_AMSI` (18), `OPSEC_FLAG_NO_BLOCKDLLS` (19).
+`flags` bits (see `Engine/OpsecFlags.h`): OPSEC 0–5, evasion/unhook 6–16, `PAYLOAD_FLAG_IS_SHELLCODE` (17), `OPSEC_FLAG_NO_AMSI` (18), `OPSEC_FLAG_NO_BLOCKDLLS` (19), `OPSEC_FLAG_SHOW_CONSOLE` (20), `PAYLOAD_FLAG_AMSI_PATCH` (21).
 
 No fixed value exists anywhere in the block — every field is either random (key_salt, magic) or build-specific. The RT_RCDATA ID is also per-build. YARA cannot anchor on a static byte sequence or a fixed resource ID.
 
@@ -933,7 +936,7 @@ PolyEngine/
 │   ├── MutationEngine.c/h   — per-build ASM decryptor mutation (Builder)
 │   ├── NtApi.c/h            — NT API pointer table (Stub binds via HellsHall)
 │   ├── OpsecFlags.h         — OPSEC_FLAG_* + EVASION_FLAG_* + PAYLOAD_FLAG_* bits
-│   ├── PeBuilder.c/h        — PAYLOAD_METADATA (280 B) + .rsrc inject + marker patches
+│   ├── PeBuilder.c/h        — PAYLOAD_METADATA (280 B) + .rsrc inject (random RCDATA id, no stub patching)
 │   ├── StubMorph.c/h        — pack-time PE morph: timestamp, section-name profiles, Rich strip, island+tag randomize (Builder only)
 │   ├── RunPE.c/h            — in-process PE map (IAT incl. forwarded exports, relocs, DllMain / EXE EP)
 │   └── Xtea.c/h             — XTEA-CTR + irrational-constant key derivation
@@ -946,11 +949,11 @@ PolyEngine/
     ├── HellsHall.asm        — indirect syscall + Moonwalk RSP pivot (deny-list / shared)
     ├── ModuleStomping.c/h   — ModuleStomp_Alloc / ModuleOverload_Alloc
     ├── Opsec.c/h            — ETW patch, AMSI patch, PEB spoof
-    ├── Payload.c/h          — g_PayloadResIdMarker, GetPayloadFromResource, decompress
+    ├── Payload.c/h          — EnumResourceNamesW payload lookup, metadata decrypt, decompress
     ├── StubNtApi.c          — Sys_Nt* wrappers → HellsHall
     ├── Structs.h            — NT structs (no DDK)
     ├── Syscalls.c/h         — FreshyCalls SSN sort, syscall;ret trampoline in ntdll .text
-    ├── TlsCallback.c        — pre-EP anti-debug + TLS guard marker
+    ├── TlsCallback.c        — pre-EP anti-debug, sets a flag (EntryPoint decides)
     ├── Unhooker.c/h         — optional \KnownDlls\ .text restore (--unhook)
     └── StackSpoof.c/h       — gadget pool + per-call synthetic stack configs
 └── GUI/                     — native dashboard over Builder.exe (Win32 + OpenGL3 + Dear ImGui, no deps)
