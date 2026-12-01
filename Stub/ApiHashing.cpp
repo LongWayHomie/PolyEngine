@@ -147,11 +147,11 @@ static FARPROC GetProcByNameA(HMODULE hModule, const char* pName) {
 
 static FARPROC ResolveForwarder(const char* pFwdString) {
     /* "MODULE.Function" — module part has no extension; append ".dll". */
-    char   modA[40];
-    wchar_t modW[40];
+    char   modA[96];
+    wchar_t modW[96];
     int m = 0;
     const char* p = pFwdString;
-    while (*p && *p != '.' && m < 33) modA[m++] = *p++;
+    while (*p && *p != '.' && m < 90) modA[m++] = *p++;
     if (*p != '.') return NULL;
     p++;
     modA[m++] = '.'; modA[m++] = 'd'; modA[m++] = 'l'; modA[m++] = 'l';
@@ -254,6 +254,7 @@ extern "C" {
     DWORD g_Hash_RegQueryInfoKeyA        = 0;
     DWORD g_Hash_RegCloseKey             = 0;
     DWORD g_Hash_LoadLibraryW            = 0;
+    DWORD g_Hash_GetProcAddress          = 0;
     DWORD g_Hash_CreateFileW             = 0;
     DWORD g_Hash_GetSystemDirectoryW     = 0;
     DWORD g_Hash_RtlUserThreadStart      = 0;
@@ -308,7 +309,8 @@ CTIME_HASHA(GetSystemMetrics)          // GetSystemMetrics_Rotr32A
 CTIME_HASHA(RegOpenKeyExA)             // RegOpenKeyExA_Rotr32A
 CTIME_HASHA(RegQueryInfoKeyA)          // RegQueryInfoKeyA_Rotr32A
 CTIME_HASHA(RegCloseKey)               // RegCloseKey_Rotr32A
-CTIME_HASHA(LoadLibraryW)              // LoadLibraryW_Rotr32A
+CTIME_HASHA(LoadLibraryW)
+CTIME_HASHA(GetProcAddress)              // LoadLibraryW_Rotr32A
 CTIME_HASHA(CreateFileW)               // CreateFileW_Rotr32A
 CTIME_HASHA(GetSystemDirectoryW)       // GetSystemDirectoryW_Rotr32A
 CTIME_HASHA(RtlUserThreadStart)        // RtlUserThreadStart_Rotr32A
@@ -392,6 +394,7 @@ void ApiHashing_InitHashes(void) {
     g_Hash_RegQueryInfoKeyA        = RegQueryInfoKeyA_Rotr32A;
     g_Hash_RegCloseKey             = RegCloseKey_Rotr32A;
     g_Hash_LoadLibraryW            = LoadLibraryW_Rotr32A;
+    g_Hash_GetProcAddress          = GetProcAddress_Rotr32A;
     g_Hash_CreateFileW             = CreateFileW_Rotr32A;
     g_Hash_GetSystemDirectoryW     = GetSystemDirectoryW_Rotr32A;
     g_Hash_RtlUserThreadStart      = RtlUserThreadStart_Rotr32A;

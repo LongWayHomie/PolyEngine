@@ -258,7 +258,9 @@
     <ClInclude Include="..\Engine\OpsecFlags.h" />
   </ItemGroup>
   <ItemGroup>
-    <MASM Include="HellsHall.asm" />
+    <MASM Include="HellsHall.asm">
+      <PreprocessorDefinitions>POLY_SEED=$(PolyInnerVariant);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </MASM>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <PropertyGroup>
