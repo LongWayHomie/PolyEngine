@@ -8,14 +8,19 @@
  *  DECOY IMPORTS — synthetic benign import directory for the packed output
  *
  *  CZYM:  Appends a new .idata section holding a single import descriptor
- *         for kernel32.dll with 5-8 randomly picked innocuous exports
- *         (GetTickCount64, QueryPerformanceCounter, ...), plus matching
- *         INT/IAT thunk arrays.  Never called at runtime.
+ *         for kernel32.dll with the 73 exports an x64 MSVC GUI build with the
+ *         static CRT imports (see kDecoyProfile in the .c — process/thread,
+ *         heap, SEH, TLS/FLS, locale, stdio, in link order), plus matching
+ *         INT/IAT thunk arrays whose hint/name entries carry the real export
+ *         hint, not 0.  Never called at runtime.
  *
  *  DLACZEGO: The CRT-free stub has an EMPTY import directory — a strong
  *         packer signal (every user-mode PE legitimately imports *something*).
  *         A small kernel32-only IAT is what a minimal MSVC GUI binary looks
- *         like, so the output stops standing out in static triage.
+ *         like, so the output stops standing out in static triage.  The set is
+ *         fixed rather than sampled because the static UCRT's startup drags
+ *         the same 73 entries into every such binary; all-zero hints would be
+ *         their own tell, since no linker emits them.
  *
  *  JAK:    Runs as Builder Phase 11.5 — after the LAST resource update cycle
  *         (Phases 10/10.5/11) and before signing (Phase 12).  UpdateResource
@@ -23,10 +28,13 @@
  *         and BASERELOC directories, so a decoy planted earlier would end up
  *         with a stale DataDirectory[IMPORT].  Grows the image buffer
  *         (HeapReAlloc), appends the section header and raw data, updates
- *         NumberOfSections / SizeOfImage / DataDirectory[IMPORT] / [IAT].
- *         IAT thunks initially mirror the INT (hint/name RVAs) — the loader
- *         overwrites them with resolved addresses at load time.  Refuses
- *         (returns FALSE) when a cert table is already present.
+ *         NumberOfSections / SizeOfImage / SizeOfInitializedData /
+ *         DataDirectory[IMPORT] / [IAT].  Hints are read from the kernel32
+ *         mapped in the Builder process — the index into its AddressOfNames
+ *         array, i.e. the slot the loader probes first.  IAT thunks initially
+ *         mirror the INT (hint/name RVAs) — the loader overwrites them with
+ *         resolved addresses at load time.  Refuses (returns FALSE) when a
+ *         cert table is already present.
  * ==========================================================================
  */
 

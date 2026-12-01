@@ -1,29 +1,171 @@
 #include "DecoyImports.h"
 #include <stdio.h>
 #include <string.h>
-#include <wincrypt.h>
 
-#pragma comment(lib, "Advapi32.lib")
-
-/* Pool of innocuous kernel32 exports — the same set every minimal MSVC GUI
- * binary drags in through CRT init.  5-8 are picked at random per build. */
-static const char* kDecoyFuncPool[] = {
-    "GetSystemTimeAsFileTime",
+/*
+ * kernel32 import profile of an x64 /SUBSYSTEM:WINDOWS build with the static
+ * CRT (/MT), in link order — dumped from a v143 reference binary.  The list is
+ * invariant: /O1 /O2 /GL /MTd and programs that do call Win32 APIs all produce
+ * these same 73 entries, because __acrt_initialize pulls the whole locale and
+ * stdio chain in regardless of what the program itself uses.  That makes it a
+ * real import table, not a hand-picked API surface — and the modal MSVC IAT, so
+ * it cannot be used to cluster our samples.
+ *
+ * Entries marked (fwd) are kernel32 exports that forward to ntdll; a genuine
+ * MSVC binary's IAT is full of them and the loader follows the forwarder, so
+ * they resolve here exactly like they do there.
+ */
+static const char* const kDecoyProfile[] = {
+    /* __security_init_cookie */
+    "QueryPerformanceCounter",
     "GetCurrentProcessId",
     "GetCurrentThreadId",
-    "QueryPerformanceCounter",
-    "GetSystemInfo",
-    "GetTickCount64",
-    "Sleep",
-    "GetCurrentProcess",
-    "GetProcessHeap",
+    "GetSystemTimeAsFileTime",
+    "InitializeSListHead",                  /* (fwd) CRT heap init */
+    /* x64 SEH / C++ unwinder */
+    "RtlCaptureContext",
+    "RtlLookupFunctionEntry",
+    "RtlVirtualUnwind",
+    "IsDebuggerPresent",
+    /* _invoke_watson / __report_gsfailure path */
+    "UnhandledExceptionFilter",
+    "SetUnhandledExceptionFilter",
+    "GetStartupInfoW",
+    "IsProcessorFeaturePresent",
+    "GetModuleHandleW",
+    "RtlUnwindEx",
     "GetLastError",
     "SetLastError",
+    /* __acrt_lock */
+    "EnterCriticalSection",                 /* (fwd) */
+    "LeaveCriticalSection",                 /* (fwd) */
+    "DeleteCriticalSection",                /* (fwd) */
+    "InitializeCriticalSectionAndSpinCount",
+    /* per-thread data of the static CRT */
+    "TlsAlloc",
+    "TlsGetValue",
+    "TlsSetValue",
+    "TlsFree",
+    "FreeLibrary",
+    "GetProcAddress",
+    "LoadLibraryExW",
+    "EncodePointer",                        /* (fwd) */
+    "RaiseException",
+    "RtlPcToFileHeader",
+    /* C stdio, linked in even for /SUBSYSTEM:WINDOWS */
+    "GetStdHandle",
+    "WriteFile",
+    "GetModuleFileNameW",
+    "GetCurrentProcess",
+    "ExitProcess",
+    "TerminateProcess",
+    "GetModuleHandleExW",
+    "HeapAlloc",                            /* (fwd) */
+    "HeapFree",
+    "FindClose",
+    "FindFirstFileExW",
+    "FindNextFileW",
+    /* locale init */
+    "IsValidCodePage",
     "GetACP",
+    "GetOEMCP",
+    "GetCPInfo",
+    /* environment / command line */
+    "GetCommandLineA",
+    "GetCommandLineW",
+    "MultiByteToWideChar",
+    "WideCharToMultiByte",
+    "GetEnvironmentStringsW",
+    "FreeEnvironmentStringsW",
+    "SetStdHandle",
+    "GetFileType",
+    "GetStringTypeW",
+    /* fiber-local storage */
+    "FlsAlloc",
+    "FlsGetValue",
+    "FlsSetValue",
+    "FlsFree",
+    "InitializeCriticalSectionEx",
+    "VirtualProtect",
+    "LCMapStringW",
+    "GetProcessHeap",
+    "HeapSize",                             /* (fwd) */
+    "HeapReAlloc",                          /* (fwd) */
+    "FlushFileBuffers",
+    "GetConsoleOutputCP",
+    "GetConsoleMode",
+    "SetFilePointerEx",
+    "CreateFileW",
+    "CloseHandle",
+    "WriteConsoleW",
 };
-#define DECOY_POOL_SIZE 12
+#define DECOY_PROFILE_COUNT (sizeof(kDecoyProfile) / sizeof(kDecoyProfile[0]))
 
 static DWORD DecoyAlignUp(DWORD v, DWORD a) { return (v + a - 1) & ~(a - 1); }
+
+/* --------------------------------------------------------------------------
+ *  Hint resolution
+ *
+ *  The hint in an IMAGE_IMPORT_BY_NAME entry is the index the loader probes
+ *  first in the export AddressOfNames array (LdrpSnapIAT compares
+ *  AddressOfNames[Hint] against the name, then falls back to a binary search).
+ *  It is NOT the value in AddressOfNameOrdinals — that one indexes
+ *  AddressOfFunctions.  For kernel32 the two differ (base-1 ordinals plus
+ *  name/ordinal reordering), so writing the ordinal would make every first
+ *  probe miss.  link.exe writes neither: it copies whatever hint its SDK
+ *  import library carried at lib-build time, which drifts by a few slots from
+ *  the live table.  Writing 0 for every entry, as we did before, is the one
+ *  value no linker produces.
+ * -------------------------------------------------------------------------- */
+
+typedef struct {
+    const BYTE*  pBase;
+    const DWORD* pNames;        /* AddressOfNames — the hint index space */
+    DWORD        nameCount;
+    DWORD        imageSpan;     /* SizeOfImage, for RVA bounds checks */
+} DecoyExports;
+
+static BOOL DecoyOpenKernel32(DecoyExports* exp) {
+    const BYTE* pModule = (const BYTE*)GetModuleHandleW(L"kernel32.dll");
+    if (!pModule) return FALSE;
+
+    const IMAGE_DOS_HEADER* pDos = (const IMAGE_DOS_HEADER*)pModule;
+    if (pDos->e_magic != IMAGE_DOS_SIGNATURE) return FALSE;
+    if (pDos->e_lfanew < 0 || (DWORD)pDos->e_lfanew >= 0x1000) return FALSE;
+
+    const IMAGE_NT_HEADERS64* pNt = (const IMAGE_NT_HEADERS64*)(pModule + pDos->e_lfanew);
+    if (pNt->Signature != IMAGE_NT_SIGNATURE) return FALSE;
+    if (pNt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return FALSE;
+
+    const DWORD span = pNt->OptionalHeader.SizeOfImage;
+    const IMAGE_DATA_DIRECTORY* pDir =
+        &pNt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (!pDir->VirtualAddress || pDir->VirtualAddress + sizeof(IMAGE_EXPORT_DIRECTORY) > span)
+        return FALSE;
+
+    const IMAGE_EXPORT_DIRECTORY* pExp =
+        (const IMAGE_EXPORT_DIRECTORY*)(pModule + pDir->VirtualAddress);
+    if (!pExp->NumberOfNames || pExp->NumberOfNames > 0x8000) return FALSE;
+    if (pExp->AddressOfNames >= span) return FALSE;
+
+    exp->pBase     = pModule;
+    exp->pNames    = (const DWORD*)(pModule + pExp->AddressOfNames);
+    exp->nameCount = pExp->NumberOfNames;
+    exp->imageSpan = span;
+    return TRUE;
+}
+
+/* Index of `name` in AddressOfNames, or -1.  Linear scan beats a binary search
+ * here: 73 names against ~1700 exports is a few hundred microseconds, and it
+ * does not depend on the name array being sorted. */
+static int DecoyFindHintIndex(const DecoyExports* exp, const char* name) {
+    for (DWORD i = 0; i < exp->nameCount; i++) {
+        if (exp->pNames[i] >= exp->imageSpan) continue;
+        if (strcmp((const char*)(exp->pBase + exp->pNames[i]), name) == 0)
+            return (int)i;
+    }
+    return -1;
+}
 
 BOOL DecoyImports_Apply(BYTE** ppImage, DWORD* pImageSize) {
     BYTE*  pBase    = *ppImage;
@@ -63,49 +205,40 @@ BOOL DecoyImports_Apply(BYTE** ppImage, DWORD* pImageSize) {
     if (firstRaw < hdrLimit) hdrLimit = firstRaw;
     if ((DWORD)((BYTE*)(pSecs + nSec + 1) - pBase) > hdrLimit) return FALSE;
 
-    /* Pick 5-8 unique functions (partial Fisher-Yates on an index array). */
-    BYTE idx[DECOY_POOL_SIZE];
-    for (int i = 0; i < DECOY_POOL_SIZE; i++) idx[i] = (BYTE)i;
+    const DWORD nFuncs = (DWORD)DECOY_PROFILE_COUNT;
 
-    DWORD nFuncs = 6;
+    /* One hint per name, resolved from the kernel32 mapped in this process. */
+    WORD  hint[DECOY_PROFILE_COUNT];
+    DWORD hintMiss = 0;
     {
-        HCRYPTPROV hProv = 0;
-        BYTE rnd[16] = { 0 };
-        if (CryptAcquireContextA(&hProv, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT) &&
-            CryptGenRandom(hProv, sizeof(rnd), rnd)) {
-            nFuncs = 5 + (rnd[15] % 4);
-            for (DWORD i = 0; i < nFuncs; i++) {
-                DWORD j = i + (rnd[i] % (DECOY_POOL_SIZE - (DWORD)i));
-                BYTE t = idx[i]; idx[i] = idx[j]; idx[j] = t;
-            }
+        DecoyExports exp;
+        BOOL bExports = DecoyOpenKernel32(&exp);
+        for (DWORD i = 0; i < nFuncs; i++) {
+            int idx = bExports ? DecoyFindHintIndex(&exp, kDecoyProfile[i]) : -1;
+            hint[i] = (idx < 0) ? 0 : (WORD)idx;
+            if (idx < 0) hintMiss++;
         }
-        if (hProv) CryptReleaseContext(hProv, 0);
     }
 
     /* Lay out the section content:
-     *   [2 descriptors][INT thunks][IAT thunks][hint/name strings]["kernel32.dll"] */
-    BYTE   content[1024];
-    memset(content, 0, sizeof(content));
+     *   [2 descriptors][INT thunks][IAT thunks][hint/name entries]["kernel32.dll"] */
+    const DWORD nThunk = nFuncs + 1;                    /* +1 null terminator */
+    const DWORD offINT = 2 * sizeof(IMAGE_IMPORT_DESCRIPTOR);
+    const DWORD offIAT = offINT + nThunk * sizeof(ULONGLONG);
 
-    DWORD nThunk  = nFuncs + 1;                 /* +1 null terminator */
-    DWORD offINT  = 2 * sizeof(IMAGE_IMPORT_DESCRIPTOR);
-    DWORD offIAT  = offINT + nThunk * sizeof(ULONGLONG);
-    DWORD cur     = offIAT + nThunk * sizeof(ULONGLONG);
-
-    DWORD nameRva[8];
+    DWORD nameRva[DECOY_PROFILE_COUNT];
+    DWORD cur = offIAT + nThunk * sizeof(ULONGLONG);
     for (DWORD i = 0; i < nFuncs; i++) {
-        const char* fn = kDecoyFuncPool[idx[i]];
-        size_t len = strlen(fn);
         nameRva[i] = cur;
-        cur += sizeof(WORD);                    /* hint = 0 */
-        memcpy(content + cur, fn, len + 1);
-        cur += (DWORD)len + 1;
-        if (cur & 1) cur++;                     /* hint/name entries are WORD-aligned */
+        cur += sizeof(WORD) + (DWORD)strlen(kDecoyProfile[i]) + 1;
+        if (cur & 1) cur++;                 /* hint/name entries are WORD-aligned */
     }
-    DWORD offDllName = cur;
-    memcpy(content + cur, "kernel32.dll", sizeof("kernel32.dll"));
-    cur += sizeof("kernel32.dll");
-    DWORD contentSize = cur;
+    const DWORD offDllName   = cur;
+    cur += (DWORD)sizeof("kernel32.dll");
+    const DWORD contentSize  = cur;
+
+    __declspec(align(8)) BYTE content[4096];
+    if (contentSize > sizeof(content)) return FALSE;
 
     /* New section geometry. */
     PIMAGE_SECTION_HEADER pLast  = &pSecs[nSec - 1];
@@ -126,20 +259,26 @@ BOOL DecoyImports_Apply(BYTE** ppImage, DWORD* pImageSize) {
     pSecs = IMAGE_FIRST_SECTION(pNt);
 
     /* Fill descriptors + thunk arrays (RVA = newVA + content offset). */
+    memset(content, 0, contentSize);
+
     PIMAGE_IMPORT_DESCRIPTOR pDesc = (PIMAGE_IMPORT_DESCRIPTOR)(content);
     pDesc[0].OriginalFirstThunk = newVA + offINT;
-    pDesc[0].TimeDateStamp      = 0;
+    pDesc[0].TimeDateStamp      = 0;        /* unbound, as link.exe emits */
     pDesc[0].ForwarderChain     = 0;
     pDesc[0].Name               = newVA + offDllName;
     pDesc[0].FirstThunk         = newVA + offIAT;
     /* pDesc[1] stays zeroed — terminator. */
 
     ULONGLONG* pINT = (ULONGLONG*)(content + offINT);
-    ULONGLONG* pIAT = (ULONGLONG*)(content + offIAT);
     for (DWORD i = 0; i < nFuncs; i++) {
+        memcpy(content + nameRva[i], &hint[i], sizeof(WORD));
+        memcpy(content + nameRva[i] + sizeof(WORD), kDecoyProfile[i],
+               strlen(kDecoyProfile[i]) + 1);
         pINT[i] = (ULONGLONG)(newVA + nameRva[i]);
-        pIAT[i] = pINT[i];   /* loader overwrites IAT with resolved addresses */
     }
+    /* IAT mirrors the INT until the loader snaps it to resolved addresses. */
+    memcpy(content + offIAT, content + offINT, nThunk * sizeof(ULONGLONG));
+    memcpy(content + offDllName, "kernel32.dll", sizeof("kernel32.dll"));
 
     memcpy(pBase + newRaw, content, contentSize);
 
@@ -156,6 +295,10 @@ BOOL DecoyImports_Apply(BYTE** ppImage, DWORD* pImageSize) {
 
     pNt->FileHeader.NumberOfSections = nSec + 1;
     pNt->OptionalHeader.SizeOfImage  = DecoyAlignUp(newVA + contentSize, secAlign);
+    /* link.exe defines SizeOfInitializedData as the sum of
+     * AlignUp(VirtualSize, FileAlignment) over the initialized-data sections,
+     * which for this section is exactly its raw size. */
+    pNt->OptionalHeader.SizeOfInitializedData += newRawSize;
     pNt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress = newVA;
     pNt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].Size           = 2 * sizeof(IMAGE_IMPORT_DESCRIPTOR);
     pNt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IAT].VirtualAddress    = newVA + offIAT;
@@ -164,6 +307,8 @@ BOOL DecoyImports_Apply(BYTE** ppImage, DWORD* pImageSize) {
     *ppImage    = pBase;
     *pImageSize = newRaw + newRawSize;
 
+    if (hintMiss)
+        printf("[!] DecoyImports: %lu/%lu hints unresolved, wrote 0\n", hintMiss, nFuncs);
     printf("[+] Decoy import directory: .idata (%lu kernel32 imports, RVA 0x%08lX)\n",
            nFuncs, newVA);
     return TRUE;

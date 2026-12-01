@@ -14,9 +14,9 @@ This is a side project I've been working on for some time. I have used Claude Co
 
 ## Usage
 
-Build order: **Stub first, then Builder**. Stub Release|x64 emits `stub_v0.bin`..`stub_v3.bin`; Builder embeds one into `.rsrc`.
+Build order: **Stub first, then Builder**. Stub Release|x64 emits `stub_v0.bin`..`stub_v19.bin`; Builder embeds one into `.rsrc`.
 
-Ensure `stub_v0.bin`..`stub_v3.bin` are in the working directory (or pass `--stub`).
+Ensure `stub_v0.bin`..`stub_v19.bin` are in the working directory (or pass `--stub`).
 
 ```
 Builder.exe <input> <output> [OPTIONS]
@@ -26,7 +26,7 @@ Builder.exe <input> <output> [OPTIONS]
   <output>  Output executable
 
 Loader:
-  --stub <path>              Loader stub PE  [default: random ./stub_v0.bin..stub_v3.bin]
+  --stub <path>              Loader stub PE  [default: random ./stub_v0.bin..stub_v19.bin]
   --preset PRINT|MEDIA|NETWORK|WEB|RANDOM
                              Module stomping DLL preset  [default: PRINT]
   --overload                 Module overloading instead of stomping
@@ -474,7 +474,7 @@ Builder.exe implant.exe notepad.exe --clone-meta notepad.exe --pfx lab.pfx --pfx
 **Visual Studio 2022 (MSVC v143), Release|x64 only.** Open `PolyEngine.sln`.
 
 Build order matters:
-1. **Stub** project (Release|x64) → MSBuild fan-out emits `x64/Release/stub_v0.bin` … `stub_v3.bin` (`POLY_VARIANT=0..3`)
+1. **Stub** project (Release|x64) → MSBuild fan-out emits `x64/Release/stub_v0.bin` … `stub_v19.bin` (`POLY_VARIANT=0..3` × a per-binary `/ORDER` function permutation)
 2. **Builder** project → produces `Builder/x64/Release/Builder.exe` (or solution OutDir)
 
 Each `stub_v*.bin` is a PE with linker entry `EntryPoint` only (no CRT). Variants differ in OPSEC phase order and decoy/island layout; HellsHall/Moonwalk stay shared. Builder picks one at random from the CWD (or via `--stub`), runs StubMorph, then embeds the payload under a per-build RT_RCDATA ID.
@@ -502,7 +502,7 @@ Three components implementing a **pack → encrypt → inject** pipeline: **Buil
 
 ```
 Builder.exe
-  ├── picks loader stub (random stub_v0..v3.bin, or --stub <path>)
+  ├── picks loader stub (random stub_v*.bin, or --stub <path>)
   ├── reads target PE or raw shellcode (.bin)
   ├── LZNT1 compress
   ├── CompoundEncrypt (inner cipher: XOR+ROL+ADD+XOR, per-build key)
@@ -545,18 +545,20 @@ Output.exe (= stub_v* variant + StubMorph + .rsrc payload)
 ## Evasion Techniques
 
 <details>
-<summary><b>Loader variants — <code>stub_v0.bin</code>..<code>stub_v3.bin</code></b></summary>
+<summary><b>Loader variants — <code>stub_v0.bin</code>..<code>stub_v19.bin</code></b></summary>
 
-Stub Release|x64 builds **four** loaders via MSBuild (`POLY_VARIANT=0..3`, separate `IntDir`). Each binary has a different OPSEC phase order and per-variant decoy/island sizes (`PolyIslands.c`), so static hashes diverge. Shared and **never** variant-forked: `HellsHall.asm`, SilentMoonwalk data layout (`g_SpoofSyntheticStack`), TLS/ResID marker tags.
+Stub Release|x64 builds **20** loaders via MSBuild, on two independent axes. `POLY_VARIANT = i % 4` picks the OPSEC phase order; a `BeforeTargets="Link"` step (`Stub/gen_order_file.ps1`) shuffles the stub's own C-linkage functions and feeds `link /ORDER:@file`, so each binary also has a different code layout. Measured: **20/20 distinct `.text` hashes**, adjacent variants differ in ~96 % of code-section bytes. Per-variant decoy/island sizes (`PolyIslands.c`) diverge as before. Shared and **never** variant-forked: `HellsHall.asm`, SilentMoonwalk data layout (`g_SpoofSyntheticStack`).
 
 | Variant | `Loader_OpsecPhase` order |
 |---|---|
 | V0 | Unhook → Spoof → ETW → AMSI → XTEA → PEB |
 | V1 | Spoof → Unhook → XTEA → PEB → ETW → AMSI |
 | V2 | Unhook → Spoof → PEB → XTEA → ETW → AMSI |
-| V3 | Spoof → ETW → AMSI → Unhook → XTEA → PEB |
+| V3 | Spoof → Unhook → ETW → AMSI → XTEA → PEB |
 
-Builder with no `--stub` picks randomly among `stub_v0.bin`..`stub_v3.bin` in the CWD (`CryptGenRandom`). `--stub <path>` forces one file.
+Builder with no `--stub` picks randomly among `stub_v*.bin` in the CWD (`CryptGenRandom`). `--stub <path>` forces one file.
+
+Cost: ~26 s on 16 cores, ~130 s single-threaded. If `/Gy` is ever disabled, `/ORDER` silently no-ops and all four binaries of a `POLY_VARIANT` collapse onto the same code — `tests/stub_text_hashes.ps1` catches that.
 
 </details>
 
@@ -567,7 +569,8 @@ After TLS/ResID marker patches and before writing the output PE, `StubMorph_Appl
 
 - plausible `TimeDateStamp` drawn from **[now−5y, now]** — a fully random DWORD can land in the future, which is a heuristic flag
 - toolchain-profile section names (MSVC / MinGW / Delphi / NSIS style, picked per build; skips `.rsrc`, `.reloc`, `.tls`, `.CRT`) — random 8-char names would trip UPX-style packer heuristics
-- **Rich header strip** when a non-MSVC profile is drawn (`DanS`..`Rich`+key zeroed — a Microsoft toolchain signature would contradict the rename story; MSVC profile keeps it for coherence)
+- **Rich header** — synthesized for the MSVC profile (structurally valid `DanS`..`Rich`+key block, tool-index compids, the stub's own toolset build number, fresh key and entry order per build) and stripped for the other profiles (GNU ld / Borland / NSIS do not emit one, so keeping it would contradict the rename story)
+- `MajorLinkerVersion`/`MinorLinkerVersion` rewritten to match the profile (2.40 for GNU ld, 2.25 for Borland; MSVC and NSIS keep 14.x)
 - clear `IMAGE_DIRECTORY_ENTRY_DEBUG` + PE checksum (a real checksum is written back at the final Step 13 on every build)
 - rewrite POLY island pads (`50 4C 59 A0` … `AF` markers in `PolyIslands.c`, incl. the `g_PolyDecoy` island) with random bytes of the **same length**, then randomize the tag markers themselves — no `PLY` pattern or fixed decoy content survives into the output PE; no PE growth, no reloc fixups
 
@@ -752,7 +755,9 @@ A raw XTEA blob sits at ~7.99 bits/byte — the classic *high-entropy resource* 
 
 The CRT-free stub has an **empty import directory** — and a GUI-subsystem exe with zero imports is as much of a packer tell as a suspicious one. (`RtlAddFunctionTable`, `AllocConsole`, `GetConsoleWindow`, `ShowWindow` are all lazy-resolved via `GetProcAddressH` at their RunPE call sites, so the old "console-hider trio + SEH registration" import set is gone.)
 
-`Engine/DecoyImports.c` (Builder Phase 11.5) appends a synthetic `.idata` section to the packed output: one `kernel32.dll` descriptor with **5-8 randomly picked innocuous exports** (partial Fisher-Yates over a 12-name pool: `GetTickCount64`, `QueryPerformanceCounter`, `GetSystemTimeAsFileTime`, ...), INT+IAT thunk arrays, and `NumberOfSections` / `SizeOfImage` / `DataDirectory[IMPORT]` / `[IAT]` updates. The result looks like a minimal MSVC GUI binary's import table. The decoys are never called; the loader fills the IAT with real addresses at load time as usual.
+`Engine/DecoyImports.c` (Builder Phase 11.5) appends a synthetic `.idata` section to the packed output: one `kernel32.dll` descriptor carrying the **73-entry import profile a real static-UCRT MSVC x64 binary always pulls in** — security cookie, x64 unwinder (`RtlCaptureContext`, `RtlVirtualUnwind`, `RtlUnwindEx`), terminate/GS path, CRT locks, heap, TLS/FLS, locale, startup/env and stdio. The set was measured, not invented: rebuilding the same program with `/O1`, `/O2`, `/GL` and with extra app-level API calls yields the same 73 entries, because the static UCRT's initialiser drags the whole locale+stdio chain in; `/MTd` only adds four. `Hint` fields are the live kernel32 `AddressOfNames` index — `LdrpSnapIAT` probes by that index first, and no linker emits an all-zero hint table. `NumberOfSections` / `SizeOfImage` / `SizeOfInitializedData` / `DataDirectory[IMPORT]` / `[IAT]` are updated. The decoys are never called; the loader fills the IAT with real addresses at load time as usual.
+
+Known residual: no `.text` site references any `__imp_*` slot, so an analyst counting xrefs sees zero uses. Fixing that requires re-linking the stub with dead call sites (inserting bytes shifts `.text` and every `.pdata`/`.xdata` RVA), not a post-link patch.
 
 **Pipeline position matters:** Phase 11.5 runs *after* the last `BeginUpdateResource`/`EndUpdateResource` cycle (Phases 10/10.5/11) because `UpdateResource` relocates sections on `.rsrc` growth and fixes up only the RESOURCE and BASERELOC directories — an import directory planted earlier ends up with a stale RVA. It runs *before* signing (Phase 12) so the signature covers it, and is skipped when a cert table already exists (`--clone-meta` path — appending past `WIN_CERTIFICATE` would invalidate the cloned cert).
 
@@ -932,7 +937,7 @@ PolyEngine/
 │   ├── StubMorph.c/h        — pack-time PE morph: timestamp, section-name profiles, Rich strip, island+tag randomize (Builder only)
 │   ├── RunPE.c/h            — in-process PE map (IAT incl. forwarded exports, relocs, DllMain / EXE EP)
 │   └── Xtea.c/h             — XTEA-CTR + irrational-constant key derivation
-├── Stub/                    — CRT-free runtime; Release|x64 → stub_v0.bin .. stub_v3.bin
+├── Stub/                    — CRT-free runtime; Release|x64 → stub_v0.bin .. stub_v19.bin
     ├── Stub.cpp             — EntryPoint → Loader_* phases; POLY_VARIANT OPSEC order
     ├── PolyIslands.c        — marker-bracketed NOP pads + per-variant decoy blob
     ├── ApiHashing.cpp/h     — Djb2 hash cache, GetProcAddressH, GetModuleHandleH

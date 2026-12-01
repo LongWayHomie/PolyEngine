@@ -80,13 +80,20 @@
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <!-- Outer build fans out to stub_v0..v3; inner sets PolyInnerVariant + TargetName -->
+    <!-- Outer build fans out to stub_v0..v(N-1); inner sets PolyInnerVariant + TargetName.
+         PolyInnerVariant is a plain binary index; PolyVariantIdx (i % 4) drives the
+         POLY_VARIANT OPSEC-order axis, so the four OPSEC orders repeat across the fan-out
+         while every binary keeps its own function order (see PolyGenOrderFile below). -->
     <TargetName Condition="'$(PolyInnerVariant)'!=''">stub_v$(PolyInnerVariant)</TargetName>
     <TargetName Condition="'$(PolyInnerVariant)'==''">stub_v0</TargetName>
     <TargetExt>.bin</TargetExt>
     <OutDir>..\$(Platform)\$(Configuration)\</OutDir>
     <IntDir Condition="'$(PolyInnerVariant)'!=''">$(Platform)\$(Configuration)\v$(PolyInnerVariant)\</IntDir>
     <IntDir Condition="'$(PolyInnerVariant)'==''">$(Platform)\$(Configuration)\</IntDir>
+    <PolyVariantIdx Condition="'$(PolyInnerVariant)'!=''">$([MSBuild]::Modulo($(PolyInnerVariant),4))</PolyVariantIdx>
+    <PolyVariantIdx Condition="'$(PolyVariantIdx)'==''">0</PolyVariantIdx>
+    <!-- /ORDER file; each binary gets a different shuffled list (see gen_order_file.ps1) -->
+    <PolyOrderFile Condition="'$(PolyInnerVariant)'!=''">$(MSBuildProjectDirectory)\$(IntDir)order_v$(PolyInnerVariant).txt</PolyOrderFile>
     <GenerateManifest>false</GenerateManifest>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
@@ -177,7 +184,7 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>false</SDLCheck>
-      <PreprocessorDefinitions>NDEBUG;_WINDOWS;POLY_VARIANT=$(PolyInnerVariant);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NDEBUG;_WINDOWS;POLY_VARIANT=$(PolyVariantIdx);%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <!-- /O1 = minimize size, /Os = favor size over speed -->
       <Optimization>MinSpace</Optimization>
@@ -202,6 +209,11 @@
       <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
       <EntryPointSymbol>EntryPoint</EntryPointSymbol>
       <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
+      <!-- Per-binary code layout: /ORDER permutes the stub's own COMDATs (needs /Gy =
+           FunctionLevelLinking, already on). Unlisted functions keep linker order and are
+           placed after the listed ones, so the script writes a partial list. The file is
+           produced by PolyGenOrderFile in this project. -->
+      <AdditionalOptions Condition="'$(PolyOrderFile)'!=''">/ORDER:@&quot;$(PolyOrderFile)&quot; %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
   <!-- ================================================================== -->
@@ -257,25 +269,38 @@
   </ImportGroup>
 
   <!-- ==================================================================
-       Release|x64 outer build: four inner Rebuilds → stub_v0.bin .. stub_v3.bin
-       (distinct IntDir + POLY_VARIANT).  No external scripts.
-       When PolyInnerVariant is set, normal Cpp Build pipeline runs once.
+       Release|x64: per-binary random function order (/ORDER).
+       Runs after this variant's .obj files exist, before the link. Parses the
+       COFF symbol tables to get the stub's own C-linkage .text functions, then
+       writes a shuffled partial list. Self-maintaining: no name list to update
+       when functions are added or removed.  Skipped for the outer build (it
+       never links) and for Debug.
+       ================================================================== -->
+  <Target Name="PolyGenOrderFile"
+          BeforeTargets="Link"
+          Condition="'$(Configuration)|$(Platform)'=='Release|x64' and '$(PolyInnerVariant)'!=''">
+    <Exec Command="&quot;$(SystemRoot)\System32\WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\gen_order_file.ps1&quot; -ObjDir &quot;$(IntDir).&quot; -Seed $(PolyInnerVariant) -OutFile &quot;$(PolyOrderFile)&quot; -Coverage 60" />
+  </Target>
+
+  <!-- ==================================================================
+       Release|x64 outer build: one inner Rebuild per stub binary
+       → stub_v0.bin .. stub_v(N-1).bin.
+       Each binary gets its own IntDir + PolyInnerVariant index; POLY_VARIANT is
+       derived as i % 4 (OPSEC phase order) and PolyGenOrderFile gives it a unique
+       code layout.  No external scripts other than gen_order_file.ps1.
+       To change N, extend the PolyStubIdx list below.
        ================================================================== -->
   <Target Name="BuildAllLoaderVariants"
           Condition="'$(Configuration)|$(Platform)'=='Release|x64' and '$(PolyInnerVariant)'==''">
-    <Message Importance="high" Text="[Stub] Building loader variants stub_v0.bin .. stub_v3.bin ..." />
-    <MSBuild Projects="$(MSBuildProjectFullPath)"
+    <ItemGroup>
+      <PolyStubIdx Include="0;1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19" />
+      <PolyStubBuild Include="$(MSBuildProjectFullPath)"
+                     AdditionalProperties="Configuration=Release;Platform=x64;PolyInnerVariant=%(PolyStubIdx.Identity)" />
+    </ItemGroup>
+    <Message Importance="high" Text="[Stub] Building @(PolyStubBuild->Count()) loader variants → $(OutDir)stub_v*.bin ..." />
+    <MSBuild Projects="@(PolyStubBuild)"
              Targets="Rebuild"
-             Properties="Configuration=Release;Platform=x64;PolyInnerVariant=0" />
-    <MSBuild Projects="$(MSBuildProjectFullPath)"
-             Targets="Rebuild"
-             Properties="Configuration=Release;Platform=x64;PolyInnerVariant=1" />
-    <MSBuild Projects="$(MSBuildProjectFullPath)"
-             Targets="Rebuild"
-             Properties="Configuration=Release;Platform=x64;PolyInnerVariant=2" />
-    <MSBuild Projects="$(MSBuildProjectFullPath)"
-             Targets="Rebuild"
-             Properties="Configuration=Release;Platform=x64;PolyInnerVariant=3" />
+             BuildInParallel="true" />
     <Message Importance="high" Text="[Stub] All loader variants built → $(OutDir)stub_v*.bin" />
   </Target>
 
