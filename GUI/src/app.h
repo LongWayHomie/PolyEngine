@@ -35,7 +35,7 @@ public:
     // ── config fields (UI-bound) ─────────────────────────────────────────
     std::string inputPath, outputPath, stubPath;
     std::string preset = "PRINT";
-    bool overload = false, keepAlive = false, unhook = false;
+    bool overload = false, keepAlive = false, unhook = false, showConsole = false;
     std::string exportName, exportArg;
     std::string spoofName, execCtrlName;
     std::string sleepFwdMsText, uptimeMinText, hammerSText;

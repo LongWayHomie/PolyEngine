@@ -166,6 +166,7 @@ std::vector<std::string> buildArguments(const BuildConfig& cfg) {
     if (cfg.overload) args.push_back("--overload");
     if (cfg.keepAlive) args.push_back("--keep-alive");
     if (cfg.unhook) args.push_back("--unhook");
+    if (cfg.showConsole) args.push_back("--show-console");
 
     if (!trimWhitespace(cfg.exportName).empty()) addFlag(args, "--export", cfg.exportName);
     if (!trimWhitespace(cfg.exportArg).empty()) addFlag(args, "--arg", cfg.exportArg);
@@ -606,6 +607,7 @@ static JsonPtr configToJson(const BuildConfig& c) {
     o->set("Overload", JsonValue::makeBool(c.overload));
     o->set("KeepAlive", JsonValue::makeBool(c.keepAlive));
     o->set("Unhook", JsonValue::makeBool(c.unhook));
+    o->set("ShowConsole", JsonValue::makeBool(c.showConsole));
     o->set("ExportName", JsonValue::makeString(c.exportName));
     o->set("ExportArg", JsonValue::makeString(c.exportArg));
     o->set("SpoofName", JsonValue::makeString(c.spoofName));
@@ -632,6 +634,7 @@ static void jsonToConfig(const JsonValue* j, BuildConfig& c) {
     if (auto* v = j->get("Overload")) c.overload = v->asBool();
     if (auto* v = j->get("KeepAlive")) c.keepAlive = v->asBool();
     if (auto* v = j->get("Unhook")) c.unhook = v->asBool();
+    if (auto* v = j->get("ShowConsole")) c.showConsole = v->asBool();
     if (auto* v = j->get("ExportName")) c.exportName = v->asString();
     if (auto* v = j->get("ExportArg")) c.exportArg = v->asString();
     if (auto* v = j->get("SpoofName")) c.spoofName = v->asString();

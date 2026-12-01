@@ -214,13 +214,14 @@ BOOL BuildInfectedPE(const char* stubPath, const char* outputPath,
     if (exportHash)
         printf("[*] DLL export hash: 0x%08X  arg: \"%s\"\n",
                exportHash, (pExportArg && *pExportArg) ? pExportArg : "(none)");
-    printf("[*] OPSEC flags: 0x%08X%s%s%s%s%s%s\n", opsecFlags,
+    printf("[*] OPSEC flags: 0x%08X%s%s%s%s%s%s%s\n", opsecFlags,
            (opsecFlags & OPSEC_FLAG_NO_ETW)          ? "  no-etw"       : "",
            (opsecFlags & OPSEC_FLAG_NO_CALLSTACK)     ? "  no-callstack" : "",
            (opsecFlags & OPSEC_FLAG_NO_PEB)           ? "  no-peb"       : "",
            (opsecFlags & OPSEC_FLAG_NO_TLS)           ? "  no-tls"       : "",
            (opsecFlags & OPSEC_FLAG_MODULE_OVERLOAD)  ? "  overload"     : "",
-           (opsecFlags & OPSEC_FLAG_KEEP_ALIVE)       ? "  keep-alive"   : "");
+           (opsecFlags & OPSEC_FLAG_KEEP_ALIVE)       ? "  keep-alive"   : "",
+           (opsecFlags & OPSEC_FLAG_SHOW_CONSOLE)     ? "  show-console" : "");
 
     // 2. Open Resource Editor
     HANDLE hUpdate = BeginUpdateResourceA(outputPath, FALSE);

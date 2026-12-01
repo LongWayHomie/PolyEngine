@@ -115,6 +115,7 @@ BuildConfig AppState::toConfig() const {
     c.overload = overload;
     c.keepAlive = keepAlive;
     c.unhook = unhook;
+    c.showConsole = showConsole;
     c.exportName = trimWhitespace(exportName);
     c.exportArg = exportArg;
     c.spoofName = trimWhitespace(spoofName);
@@ -163,6 +164,7 @@ void AppState::applyConfig(const BuildConfig& cfg) {
     overload = cfg.overload;
     keepAlive = cfg.keepAlive;
     unhook = cfg.unhook;
+    showConsole = cfg.showConsole;
     exportName = cfg.exportName;
     exportArg = cfg.exportArg;
     spoofName = cfg.spoofName;

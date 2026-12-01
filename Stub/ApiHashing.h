@@ -70,6 +70,7 @@ extern DWORD g_Hash_RtlAddFunctionTable;
 extern DWORD g_Hash_AllocConsole;
 extern DWORD g_Hash_GetConsoleWindow;
 extern DWORD g_Hash_ShowWindow;
+extern DWORD g_Hash_SetStdHandle;
 extern DWORD g_Hash_amsi;
 extern DWORD g_Hash_AmsiScanBuffer;
 extern DWORD g_Hash_SetProcessMitigationPolicy;

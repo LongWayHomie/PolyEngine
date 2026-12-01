@@ -29,6 +29,7 @@ static const std::map<std::string, std::string> kEn = {
     {"Build.Overload", "Module overloading (--overload) \u2014 NtCreateSection/NtMapViewOfSection, not in PEB LDR"},
     {"Build.KeepAlive", "Keep alive (--keep-alive) \u2014 ExitThread instead of ExitProcess (required for C2 beacons)"},
     {"Build.Unhook", "Unhook (--unhook) \u2014 restore clean .text of ntdll/kernel32/kernelbase from \\KnownDlls\\"},
+    {"Build.ShowConsole", "Show console (--show-console) \u2014 visible console window with stdin/stdout rebound (interactive payloads)"},
     {"Build.PayloadOptionsSection", "Payload options (PE/DLL only)"},
     {"Build.ExportName", "Export to invoke (--export)"},
     {"Build.ExportArg", "Export argument (--arg, max 127 chars)"},

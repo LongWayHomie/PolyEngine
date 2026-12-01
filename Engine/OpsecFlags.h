@@ -59,4 +59,18 @@
 #define OPSEC_FLAG_NO_BLOCKDLLS  (1u << 19)  /* skip SetProcessMitigationPolicy(     */
                                              /* ProcessSignaturePolicy, MS-signed)   */
 
+/* ── Interactive console (bit 20) ───────────────────────────────────────────
+ *
+ * RunPE always allocates a console for CUI payloads (their CRT expects one),
+ * but keeps it hidden and leaves the std handles inherited from the parent
+ * shell untouched.  A visible window alone is not enough for an interactive
+ * payload: AllocConsole never replaces handles that are already set, so a
+ * payload launched from cmd/PowerShell keeps writing to the parent console and
+ * reads its input buffer.  This flag both shows the window and rebinds
+ * stdin/stdout/stderr to the new console's device handles.
+ *
+ * Off by default — a visible console window is a strong behavioural IOC.
+ * -------------------------------------------------------------------------- */
+#define OPSEC_FLAG_SHOW_CONSOLE  (1u << 20)  /* show CUI console + rebind std handles */
+
 #endif /* OPSEC_FLAGS_H */

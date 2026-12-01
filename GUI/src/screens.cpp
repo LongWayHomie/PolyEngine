@@ -380,6 +380,7 @@ void drawBuildScreen(AppState& app) {
         });
         CheckboxRow(loc["Build.Overload"].c_str(), app.overload);
         CheckboxRow(loc["Build.KeepAlive"].c_str(), app.keepAlive);
+        CheckboxRow(loc["Build.ShowConsole"].c_str(), app.showConsole);
         CheckboxRow(loc["Build.Unhook"].c_str(), app.unhook);
     }, true);
 

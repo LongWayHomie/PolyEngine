@@ -294,6 +294,9 @@ static BOOL ParseArgs(int argc, char* argv[], BUILD_CONFIG* cfg) {
         else if (_stricmp(argv[i], "--unhook") == 0) {
             cfg->opsecFlags |= OPSEC_FLAG_UNHOOK;
         }
+        else if (_stricmp(argv[i], "--show-console") == 0) {
+            cfg->opsecFlags |= OPSEC_FLAG_SHOW_CONSOLE;
+        }
         else if (_stricmp(argv[i], "--disable") == 0 && i + 1 < argc) {
             if (!ApplyDisableList(argv[++i], &cfg->opsecFlags)) return FALSE;
         }
@@ -351,6 +354,8 @@ static void PrintUsage(void) {
     printf("                             (required for C2 implants that spawn their own threads)\n");
     printf("  --unhook                   Restore original .text bytes in ntdll/kernel32/kernelbase\n");
     printf("                             from \\KnownDlls\\ clean copies, overwriting EDR inline hooks\n");
+    printf("  --show-console             Show the CUI payload's console window and rebind\n");
+    printf("                             stdin/stdout/stderr to it (interactive payloads)\n");
     printf("\n");
     printf("Payload  (PE/DLL only, silently ignored for shellcode):\n");
     printf("  --export <name>            DLL export to invoke after DllMain\n");
@@ -409,6 +414,7 @@ static void PrintUsage(void) {
     printf("  Builder.exe implant.exe     notepad.exe --clone-meta C:\\Windows\\System32\\notepad.exe\n");
     printf("  Builder.exe implant.exe     notepad.exe --clone-meta notepad.exe --pfx self.pfx\n");
     printf("  Builder.exe implant.exe     packed.exe  --uac\n");
+    printf("  Builder.exe implant.exe     packed.exe --show-console --disable all\n");
     printf("  Builder.exe implant.exe     notepad.exe --uac --clone-meta notepad.exe --pfx self.pfx\n");
 }
 

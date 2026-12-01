@@ -25,6 +25,7 @@ struct BuildConfig {
     bool overload = false;
     bool keepAlive = false;
     bool unhook = false;
+    bool showConsole = false;
 
     std::string exportName;
     std::string exportArg;

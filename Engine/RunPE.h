@@ -18,8 +18,14 @@ extern "C" {
  * pExportArg  — null-terminated string passed to the export function, or NULL.
  * PreExecuteCb — called after all syscalls complete, just before handing over to the payload.
  *                Use for OPSEC cleanup (e.g., StackSpoof_Cleanup).
+ * opsecFlags  — metadata flag DWORD; OPSEC_FLAG_SHOW_CONSOLE turns the CUI console
+ *               window visible and rebinds stdin/stdout/stderr to it.
  */
-DWORD RunPE(BYTE* pPeFile, DWORD peFileSize, DWORD exportHash, DWORD exportSeed, LPCSTR pExportArg, void (*PreExecuteCb)(void));
+DWORD RunPE(BYTE* pPeFile, DWORD peFileSize, DWORD exportHash, DWORD exportSeed, LPCSTR pExportArg, void (*PreExecuteCb)(void), DWORD opsecFlags);
+
+/* Creates (or reuses) the console for CUI payloads and applies OPSEC_FLAG_SHOW_CONSOLE.
+ * Must be called before any payload DLL is loaded — see RunPE.c for why. */
+void  RunPE_SetupConsole(DWORD opsecFlags);
 
 #ifdef __cplusplus
 }
