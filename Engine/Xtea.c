@@ -124,6 +124,23 @@ void Xtea_DeriveKey(DWORD key[4], const DWORD salt[4])
     key[3] = k3 ^ salt[3];
 }
 
+void Xtea_CryptMetadata(PBYTE pData, SIZE_T dataLen, const DWORD salt[4])
+{
+    DWORD key[4];
+    Xtea_DeriveKey(key, salt);
+
+    /* Domain separation — the payload blob is encrypted with the plain derived
+     * key and a CTR counter starting at 0.  Using the same key here would XOR
+     * the metadata with an identical keystream (two-time pad). */
+    key[0] ^= 0x4D455441u;   /* "META" */
+    key[1] += 0x54414441u;   /* "TADA" */
+    key[2] ^= 0x4F4E4C59u;   /* "ONLY" */
+    key[3] += 0x4154454Du;   /* "ATEM" */
+
+    Xtea_Crypt(pData, dataLen, key);
+    SecureZeroMemory(key, sizeof(key));
+}
+
 /* ============================================================
  *  Xtea_Crypt
  *

@@ -9,46 +9,48 @@
  *   - ntdll and kernel32 ARE mapped; the process heap IS initialised.
  *
  * As a consequence, the only safe primitives available here are:
- *   - CPU intrinsics  (__readgsqword / __readfsdword / __fastfail)
+ *   - CPU intrinsics  (__readgsqword / __readfsdword)
  *   - Direct PEB/heap field reads via pointer arithmetic
  *   - No CRT, no ApiHashing, no HellsHall — zero external dependencies
  *
- * =========================================================================
- * Registration (MSVC-specific)
+ * A positive check therefore only publishes g_TlsDebugDetected; terminating
+ * the process from here would require an API call, and no API is resolved yet.
+ * The loader reads the flag after EntryPoint takes over and decides what to do.
  *
- *   The linker builds the TLS callback table from all .CRT$XL? sections.
- *   Placing a PIMAGE_TLS_CALLBACK pointer in .CRT$XLB puts it first in the
- *   table (before any CRT-owned callbacks that might live in .CRT$XLC+).
+ * =========================================================================
+ * Registration
+ *
+ *   AddressOfCallBacks points at an explicit NULL-terminated array of
+ *   PIMAGE_TLS_CALLBACK in .rdata — no .CRT$XL? sentinels involved.
+ *
+ *   Do NOT reintroduce the .CRT$XLA / .CRT$XLB / .CRT$XLZ convention: the
+ *   start/end sentinels must be read-only while the callback slot needs
+ *   read/write, so the linker splits them into TWO .CRT sections instead of
+ *   one contiguous block.  `&__xl_a + 1` then points at the XLZ sentinel
+ *   (NULL), the table reads as empty to the loader, the callback never runs,
+ *   and the output carries a duplicate .CRT section.
  *
  *   /INCLUDE:_tls_used  — forces emission of IMAGE_DIRECTORY_ENTRY_TLS even
  *                         when there are no __declspec(thread) variables.
- *   /INCLUDE:__xl_b     — satisfies the linker reference to our callback slot.
  *
  *   x64: decorated names are identical to C names (no leading underscore).
- *   x86: MSVC prepends '_', so __xl_b -> ___xl_b; adjust if building x86.
+ *   x86: MSVC prepends '_', so _tls_used -> __tls_used; adjust if building x86.
  * =========================================================================
  */
 
 #include <Windows.h>
 #include "Structs.h"
 
-/* Forward declaration so the linker sees the symbol before .CRT$XLB */
+/* Forward declaration so the table below can reference the callback */
 void NTAPI TlsCallback_AntiDebug(PVOID DllHandle, DWORD dwReason, PVOID Reserved);
 
 /* =========================================================================
  * CRT-free TLS infrastructure
  *
- * The MSVC CRT normally provides _tls_used (IMAGE_TLS_DIRECTORY), the .tls
- * section sentinels, and the callback-table brackets.  Since this Stub links
- * with /NODEFAULTLIB we must supply them ourselves.
- *
- * Linker collects .CRT$XL* sections in alphabetical order:
- *   .CRT$XLA  — __xl_a  (NULL start sentinel)
- *   .CRT$XLB  — __xl_b  (our callback)
- *   .CRT$XLZ  — __xl_z  (NULL end sentinel / table terminator)
- *
- * _tls_used.AddressOfCallBacks must point to &__xl_a + 1 (the first real
- * slot) so Windows sees a NULL-terminated array starting with __xl_b.
+ * The MSVC CRT normally provides _tls_used (IMAGE_TLS_DIRECTORY) and the .tls
+ * section sentinels.  Since this Stub links with /NODEFAULTLIB we supply them
+ * ourselves.  There are no __declspec(thread) variables, so the .tls payload
+ * is just the two boundary bytes; the loader still expects a valid range.
  * ========================================================================= */
 #pragma section(".tls",     long, read, write)
 #pragma section(".tls$ZZZ", long, read, write)
@@ -58,33 +60,30 @@ __declspec(allocate(".tls$ZZZ")) char _tls_end   = 0;
 /* Loader writes the TLS slot index here at process attach */
 static ULONG _tls_index = 0;
 
-#pragma section(".CRT$XLA", long, read)
-#pragma section(".CRT$XLZ", long, read)
-__declspec(allocate(".CRT$XLA")) PIMAGE_TLS_CALLBACK __xl_a = NULL;
-__declspec(allocate(".CRT$XLZ")) PIMAGE_TLS_CALLBACK __xl_z = NULL;
+/* Callback table — explicit, NULL-terminated, single contiguous object.
+ * The loader walks it until it hits the trailing NULL. */
+static const PIMAGE_TLS_CALLBACK _tls_callbacks[] = {
+    TlsCallback_AntiDebug,
+    NULL
+};
 
 /* IMAGE_TLS_DIRECTORY — satisfies /INCLUDE:_tls_used without the CRT */
 const IMAGE_TLS_DIRECTORY _tls_used = {
     (ULONG_PTR)&_tls_start,
     (ULONG_PTR)&_tls_end,
     (ULONG_PTR)&_tls_index,
-    (ULONG_PTR)(&__xl_a + 1),  /* callbacks start after start sentinel */
+    (ULONG_PTR)_tls_callbacks,
     0,                          /* SizeOfZeroFill */
     0                           /* Characteristics */
 };
 
-/* ---- linker directives: force TLS directory + register our slot -------- */
+/* ---- linker directive: force emission of the TLS directory ------------- */
 #pragma comment(linker, "/INCLUDE:_tls_used")
-#pragma comment(linker, "/INCLUDE:__xl_b")
 
-#pragma data_seg(".CRT$XLB")
-PIMAGE_TLS_CALLBACK __xl_b = TlsCallback_AntiDebug;
-#pragma data_seg()
-
-/* Builder searches stub.bin for the 4-byte magic below and patches byte[4] to 0
- * when --no-tls is given, disabling this callback at runtime.
- * volatile prevents the compiler from caching or removing the check. */
-static volatile BYTE TLS_GUARD[5] = { 0xCA, 0xFE, 0xF0, 0x0D, 0x01 };
+/* Published to the rest of the Stub: set by the callback, consumed by the
+ * loader once APIs are resolved.  volatile — the write happens in a loader-
+ * callback context the compiler must not cache or elide. */
+volatile DWORD g_TlsDebugDetected = 0;
 
 /* =========================================================================
  *  TlsCallback_AntiDebug
@@ -122,20 +121,14 @@ static volatile BYTE TLS_GUARD[5] = { 0xCA, 0xFE, 0xF0, 0x0D, 0x01 };
  *      In Structs.h the ProcessHeap pointer lives at PEB.Reserved4[1]
  *      (matches the public winternl.h layout).
  *
- *  On detection: __fastfail(FAST_FAIL_FATAL_APP_EXIT)
- *    - Compiler intrinsic — expands to  mov ecx, 7 / int 0x29
- *    - Bypasses all user-mode exception handlers (VEH, SEH, UnhandledFilter)
- *    - No ExitProcess / TerminateProcess call, so debugger exit-breakpoints
- *      never fire — the process just disappears from under the debugger
- *    - WER / crash telemetry records STATUS_STACK_BUFFER_OVERRUN (c0000409),
- *      indistinguishable from a legitimate memory-safety crash
+ *  On detection: g_TlsDebugDetected = 1
+ *    - No intrinsic and no API call — both would be a fingerprint of their
+ *      own (int 0x29 is heavily watched, imports are not resolvable here)
+ *    - All four checks run unconditionally; the flag is a latch, not a
+ *      branch, so the amount of work done is identical in both cases
  * ========================================================================= */
 void NTAPI TlsCallback_AntiDebug(PVOID DllHandle, DWORD dwReason, PVOID Reserved)
 {
-    /* Builder sets TLS_GUARD[4] = 0 when --no-tls is given — bail out immediately */
-    if (TLS_GUARD[4] == 0)
-        return;
-
     /* Only run environment checks at process startup */
     if (dwReason != DLL_PROCESS_ATTACH)
         return;
@@ -149,7 +142,7 @@ void NTAPI TlsCallback_AntiDebug(PVOID DllHandle, DWORD dwReason, PVOID Reserved
 #endif
 
     /* Paranoia guard — PEB is always valid at this point, but avoid a null
-     * deref that would create a more visible crash than __fastfail. */
+     * deref that would create a visible crash before the loader can react. */
     if (!pPeb)
         return;
 
@@ -157,7 +150,7 @@ void NTAPI TlsCallback_AntiDebug(PVOID DllHandle, DWORD dwReason, PVOID Reserved
      * Check 1: BeingDebugged (PEB + 0x002)
      * ------------------------------------------------------------------ */
     if (pPeb->BeingDebugged)
-        __fastfail(FAST_FAIL_FATAL_APP_EXIT);
+        g_TlsDebugDetected = 1;
 
     /* ------------------------------------------------------------------
      * Check 2: NtGlobalFlag — heap instrumentation bits set by ntdll
@@ -170,7 +163,7 @@ void NTAPI TlsCallback_AntiDebug(PVOID DllHandle, DWORD dwReason, PVOID Reserved
 #endif
 
     if (ntGlobalFlag & 0x70)
-        __fastfail(FAST_FAIL_FATAL_APP_EXIT);
+        g_TlsDebugDetected = 1;
 
     /* ------------------------------------------------------------------
      * Checks 3 & 4: Process heap flags
@@ -189,6 +182,6 @@ void NTAPI TlsCallback_AntiDebug(PVOID DllHandle, DWORD dwReason, PVOID Reserved
         /* Clean process: Flags == HEAP_GROWABLE (0x2), ForceFlags == 0.
          * Any extra bits or non-zero ForceFlags reveal a debug session. */
         if ((heapFlags & ~2UL) != 0 || heapForceFlags != 0)
-            __fastfail(FAST_FAIL_FATAL_APP_EXIT);
+            g_TlsDebugDetected = 1;
     }
 }

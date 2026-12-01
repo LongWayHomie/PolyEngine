@@ -15,17 +15,25 @@
  *  Custom simple PRNG (XORshift) replacing <stdlib.h> functions,
  *  to compile without CRT dependencies.
  * ============================================================ */
-static unsigned int g_rand_state = 123456789;
+static unsigned int g_rand_state = 0;
+
+/* Xorshift sticks at zero — an unseeded state is drawn from the TSC instead of
+ * a fixed constant (that constant was identical in every build). */
+static unsigned int RuntimeSeed(void) {
+  unsigned __int64 tsc = __rdtsc();
+  return (unsigned int)(tsc ^ (tsc >> 32)) | 1u;
+}
 
 static void custom_srand(unsigned int seed) {
-    g_rand_state = seed ? seed : 123456789;
+  g_rand_state = seed ? seed : RuntimeSeed();
 }
 
 static int custom_rand() {
-    g_rand_state ^= g_rand_state << 13;
-    g_rand_state ^= g_rand_state >> 17;
-    g_rand_state ^= g_rand_state << 5;
-    return (int)(g_rand_state & 0x7FFFFFFF);
+  if (g_rand_state == 0) g_rand_state = RuntimeSeed();
+  g_rand_state ^= g_rand_state << 13;
+  g_rand_state ^= g_rand_state >> 17;
+  g_rand_state ^= g_rand_state << 5;
+  return (int)(g_rand_state & 0x7FFFFFFF);
 }
 
 /*

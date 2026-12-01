@@ -9,8 +9,9 @@ extern "C" {
 /* =========================================================================
  *  Payload.h - Module isolating payload reading from its own .exe file
  *
- *  RT_RCDATA resource ID is per-build (default 101 in unpatched stub.bin).
- *  Builder patches g_PayloadResIdMarker[4..5] in stub.bin before embedding.
+ *  RT_RCDATA ID is per-build and never stored in the stub: the Stub enumerates
+ *  RT_RCDATA entries and takes the only one (CloneMeta never copies donor RCDATA).
+ *  No build-time marker patch, no resource-ID constant in the output.
  *
  *  .rsrc metadata block layout (last 280 bytes of the resource):
  *

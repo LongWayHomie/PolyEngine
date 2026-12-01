@@ -98,6 +98,24 @@ void Xtea_DeriveKey(DWORD key[4], const DWORD salt[4]);
  * ============================================================ */
 void Xtea_Crypt(PBYTE pData, SIZE_T dataLen, const DWORD key[4]);
 
+/* ============================================================
+ *  Xtea_CryptMetadata
+ *
+ *  Encrypts/decrypts the sensitive tail of PAYLOAD_METADATA in place
+ *  (exportArg, spoof_exe, semaphore_name, tuning, flags).
+ *
+ *  The blob is encrypted with the plain derived key and a CTR counter
+ *  starting at 0.  Reusing that key here would XOR the metadata with the
+ *  same keystream (two-time pad), so this derives the key and then
+ *  domain-separates it before calling Xtea_Crypt.
+ *
+ *  Parameters:
+ *    pData   — first byte of the region (METADATA_ENC_OFFSET in the struct)
+ *    dataLen — METADATA_ENC_LENGTH bytes
+ *    salt[4] — key_salt from the metadata header (still plaintext)
+ * ============================================================ */
+void Xtea_CryptMetadata(PBYTE pData, SIZE_T dataLen, const DWORD salt[4]);
+
 #ifdef __cplusplus
 }
 #endif

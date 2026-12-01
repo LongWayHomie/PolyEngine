@@ -91,14 +91,21 @@ int custom_strcmp(const char* s1, const char* s2) {
 
 static unsigned int g_rand_state = 0;
 
+/* Xorshift sticks at zero, so an unseeded state must come from runtime entropy
+ * — TSC mixed with the ASLR-randomised address of the state itself. A fixed
+ * constant fallback was byte-identical in every build (a binary anchor). */
+static unsigned int RuntimeSeed(void) {
+    unsigned __int64 mix = __rdtsc() ^ (unsigned __int64)(ULONG_PTR)&g_rand_state;
+    return (unsigned int)(mix ^ (mix >> 32)) | 1u;
+}
+
 void custom_srand(unsigned int seed) {
-    g_rand_state = seed ? seed : 123456789;
+    g_rand_state = seed;
 }
 
 int custom_rand(void) {
     if (g_rand_state == 0) {
-        g_rand_state = (unsigned int)(__rdtsc() & 0xFFFFFFFF);
-        if (g_rand_state == 0) g_rand_state = 123456789;
+        g_rand_state = RuntimeSeed();
     }
     g_rand_state ^= g_rand_state << 13;
     g_rand_state ^= g_rand_state >> 17;

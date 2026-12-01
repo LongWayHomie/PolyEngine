@@ -47,11 +47,19 @@
  * builder from having two separate PRNG states running at the same time */
 static unsigned int g_mut_rand_state = 0;
 
+/* Xorshift sticks at zero — an unseeded state is drawn from the TSC instead of
+ * a fixed constant (that constant was identical in every build). */
+static unsigned int mut_runtime_seed(void) {
+    unsigned __int64 tsc = __rdtsc();
+    return (unsigned int)(tsc ^ (tsc >> 32)) | 1u;
+}
+
 static void mut_srand(unsigned int seed) {
-    g_mut_rand_state = seed ? seed : 123456789;
+    g_mut_rand_state = seed ? seed : mut_runtime_seed();
 }
 
 static int mut_rand(void) {
+    if (g_mut_rand_state == 0) g_mut_rand_state = mut_runtime_seed();
     g_mut_rand_state ^= g_mut_rand_state << 13;
     g_mut_rand_state ^= g_mut_rand_state >> 17;
     g_mut_rand_state ^= g_mut_rand_state << 5;

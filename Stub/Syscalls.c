@@ -2,12 +2,18 @@
 #include "ApiHashing.h"
 #include "Common.h"
 
-#define MAX_SYSCALLS 500
+#define MAX_SYSCALLS 1024
+
+/* How far into a Zw* stub to look for its own `syscall; ret` tail.  Current
+ * Windows stubs are `mov r10,rcx; mov eax,SSN; test [7FFE0308h],1; ...` —
+ * the tail always lands well within 32 bytes. */
+#define SYSCALL_TAIL_SCAN 32
 
 typedef struct _SYSCALL_ENTRY {
     DWORD Hash;
     DWORD RVA;
     DWORD SSN;
+    PVOID SyscallAddr; /* this stub's own `syscall; ret`, NULL when hooked */
 } SYSCALL_ENTRY, *PSYSCALL_ENTRY;
 
 // Global array to hold parsed syscalls
@@ -32,6 +38,42 @@ static void SortSyscalls() {
     }
 }
 
+/* Locate the `syscall; ret` (0F 05 C3) tail of a single Zw* stub.
+ *
+ * Why per-stub instead of one shared gadget: kernel-side telemetry can pair
+ * the SSN in EAX with the RIP of the `syscall` instruction, and it can resolve
+ * that RIP back to an owning function.  Jumping everything to one site means
+ * every call reports a syscall instruction inside a function whose SSN it does
+ * not own — a permanent, systematic mismatch — plus a single address that is
+ * identical across every build (trivial cross-sample fingerprint).
+ * Returning into the stub the SSN actually belongs to keeps the SSN↔RIP↔owner
+ * chain coherent, and the site rotates naturally per syscall.
+ *
+ * The tail is never patched by EDR userland hooks (those rewrite the stub's
+ * entry bytes), so it is the same code a clean ntdll mapping would have, in
+ * MEM_IMAGE memory backed by ntdll.dll on disk.  The stub's own RUNTIME_FUNCTION
+ * covers this address, so stack walkers unwind cleanly.
+ *
+ * Caller has already rejected forwarders (their RVA points at a string in the
+ * export directory, not at code). */
+static PVOID FindStubSyscallSite(PBYTE pBase, DWORD imageSize, DWORD rva) {
+    if (rva == 0 || rva >= imageSize) return NULL;
+
+    DWORD avail = imageSize - rva;
+    if (avail > SYSCALL_TAIL_SCAN) avail = SYSCALL_TAIL_SCAN;
+    if (avail < 3) return NULL;
+
+    PBYTE pStub = pBase + rva;
+    for (DWORD i = 0; i + 2 < avail; i++) {
+        if (pStub[i] == 0x0F && pStub[i + 1] == 0x05 && pStub[i + 2] == 0xC3)
+            return (PVOID)(pStub + i);
+    }
+
+    /* Hooked or otherwise re-encoded stub — caller falls back to the global
+     * clean trampoline. */
+    return NULL;
+}
+
 // Parse a given ntdll image and extract RVAs of all Zw/Nt* functions
 static BOOL ParseNtdllSyscalls(PBYTE pBase) {
     PIMAGE_DOS_HEADER pDos = (PIMAGE_DOS_HEADER)pBase;
@@ -48,6 +90,7 @@ static BOOL ParseNtdllSyscalls(PBYTE pBase) {
     PDWORD pAddrOfFunctions = (PDWORD)(pBase + pExport->AddressOfFunctions);
     PDWORD pAddrOfNames = (PDWORD)(pBase + pExport->AddressOfNames);
     PWORD pAddrOfOrdinals = (PWORD)(pBase + pExport->AddressOfNameOrdinals);
+    DWORD imageSize = pNt->OptionalHeader.SizeOfImage;
 
     g_SyscallCount = 0;
 
@@ -56,21 +99,42 @@ static BOOL ParseNtdllSyscalls(PBYTE pBase) {
 
         // Only interested in Zw*(Nt) functions
         if (pFuncName[0] == 'Z' && pFuncName[1] == 'w') {
-            DWORD dwHash = Djb2HashA(pFuncName);
-            DWORD dwRVA = pAddrOfFunctions[pAddrOfOrdinals[i]];
-
-            if (g_SyscallCount < MAX_SYSCALLS) {
-                g_Syscalls[g_SyscallCount].Hash = dwHash;
-                g_Syscalls[g_SyscallCount].RVA = dwRVA;
-                g_Syscalls[g_SyscallCount].SSN = 0; // Will be assigned later
-                g_SyscallCount++;
+            /* SSN is the post-sort index, so dropping an entry shifts every
+             * later SSN by one — silently truncating hands out wrong syscall
+             * numbers. Overflow must be a hard failure with no table left. */
+            if (g_SyscallCount >= MAX_SYSCALLS) {
+                g_SyscallCount = 0;
+                return FALSE;
             }
+
+            DWORD rva = pAddrOfFunctions[pAddrOfOrdinals[i]];
+
+            g_Syscalls[g_SyscallCount].Hash = Djb2HashA(pFuncName);
+            g_Syscalls[g_SyscallCount].RVA = rva;
+            g_Syscalls[g_SyscallCount].SSN = 0; // Will be assigned later
+
+            /* A forwarder's RVA points inside the export directory (at a
+             * "MODULE.Func" string), never at code — nothing to scan there.
+             * Zw* exports are not forwarded on Windows, this is pure defence. */
+            g_Syscalls[g_SyscallCount].SyscallAddr = NULL;
+            if (rva < exportDir.VirtualAddress ||
+                rva >= exportDir.VirtualAddress + exportDir.Size)
+                g_Syscalls[g_SyscallCount].SyscallAddr = FindStubSyscallSite(pBase, imageSize, rva);
+
+            g_SyscallCount++;
         }
     }
     return TRUE;
 }
 
-/* Scans .text for `syscall; ret` (0F 05 C3).
+/* Scans .text for the FIRST `syscall; ret` (0F 05 C3).
+ *
+ * This is now only the fallback trampoline: every Zw* stub that still carries
+ * its own tail gets a dedicated site via FindStubSyscallSite.  A stub that was
+ * hooked or re-encoded loses its tail, and those calls land here instead.
+ * The shared site is not inside any Zw* stub, so SSN and syscall RIP disagree
+ * for calls routed through it — acceptable for the rare hooked stub, not as
+ * the default path.
  *
  * The 3-byte sequence is the standard tail of every Nt* stub.  EDR userland
  * inline hooks target the *entry point* of exported Nt* functions (first
@@ -137,9 +201,9 @@ BOOL Syscalls_Init(void) {
      *    Works on hooked ntdll because EDR hooks don't reorder exports. */
     SortSyscalls();
 
-    /* 3. Locate `syscall; ret` in process ntdll's .text — see the header
-     *    note on FindCleanTrampoline for why this MEM_IMAGE site beats a
-     *    KnownDlls + MEM_PRIVATE copy. */
+    /* 3. Locate a fallback `syscall; ret` in process ntdll's .text — see the
+     *    header note on FindCleanTrampoline.  Per-stub sites were already
+     *    recorded by step 1; this one covers stubs whose tail is gone. */
     g_CleanTrampoline = FindCleanTrampoline((PBYTE)hNtdll);
     if (!g_CleanTrampoline) return FALSE;
 
@@ -157,7 +221,10 @@ BOOL Syscalls_GetParamsByHash(DWORD dwApiHash, PDWORD pdwSsn, PVOID* ppTrampolin
     for (DWORD i = 0; i < g_SyscallCount; i++) {
         if (g_Syscalls[i].Hash == dwApiHash) {
             *pdwSsn = g_Syscalls[i].SSN;
-            *ppTrampoline = g_CleanTrampoline;
+            /* Per-stub site wins: it keeps SSN, syscall RIP and owning function
+             * consistent for kernel-side correlation.  Fallback only when the
+             * stub had no intact `syscall; ret` inside the scan window. */
+            *ppTrampoline = g_Syscalls[i].SyscallAddr ? g_Syscalls[i].SyscallAddr : g_CleanTrampoline;
             return TRUE;
         }
     }

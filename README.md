@@ -101,6 +101,13 @@ Identity spoofing:
                               manifest - a total absence of RT_MANIFEST is itself
                               a static anomaly.
 
+Verify:
+  Builder.exe --verify <packed.exe>
+                             Validate a packed output without running it: exactly one
+                             RT_RCDATA, a PAYLOAD_METADATA block whose magic equals
+                             XOR(key_salt), and consistent blobSize/stubSize.
+                             Exit 0 = OK, 1 = FAIL <reason>.
+
 Examples:
   Builder.exe implant.exe     packed.exe
   Builder.exe implant.exe     packed.exe --stub stub_v2.bin
@@ -116,6 +123,7 @@ Examples:
   Builder.exe implant.exe     notepad.exe --clone-meta notepad.exe --pfx self.pfx
   Builder.exe implant.exe     packed.exe  --uac
   Builder.exe mimikatz.exe    mimi.exe    --show-console --preset WEB --uac --disable uptime,screen,files
+  Builder.exe --verify packed.exe
   Builder.exe implant.exe     notepad.exe --uac --clone-meta notepad.exe --pfx self.pfx
 ```
 
@@ -194,8 +202,10 @@ Builder.exe implant.exe packed.exe --preset RANDOM
 
 `PRINT` (default) - `xpsservices.dll`, `msi.dll`, `dbghelp.dll`. Common across most workstations.
 `NETWORK` - `winhttp.dll`, `wtsapi32.dll`, `wlanapi.dll`. Fits a payload that already needs network APIs loaded.
-`WEB` - `mshtml.dll` (idx 10, ~17 MB `.text`) with `msi.dll`/`dbghelp.dll` fallbacks. Required for payloads whose compressed blob exceeds the ~2.5 MB ceiling of indices 0-9 (e.g. Go-based implants such as Sliver).
+`WEB` - `mshtml.dll` (idx 10, ~17 MB `.text`) with `msi.dll`/`dbghelp.dll` fallbacks. The largest host in the pool — pick it when a big module fits the process profile better than a small one.
 `RANDOM` - three random indices from indices 0-9 (including `bcrypt.dll`); `mshtml.dll` (idx 10) is reachable only via `--preset WEB`.
+
+Payload size no longer constrains the preset. The stomp reserves only the mutated decryptor (~100 bytes) inside a `RUNTIME_FUNCTION` of the host, never the blob — Phase 9 compares each host's largest executable section against the decryptor size, so even a 4 MB payload runs on `--preset PRINT`.
 
 Switch from `LoadLibraryW` stomping to `NtCreateSection`+`NtMapViewOfSection` overloading (DLL never enters `PEB.Ldr`):
 ```
@@ -306,7 +316,7 @@ mimikatz # sekurlsa::logonpasswords
 Why exactly these flags:
 
 - `--show-console` — window and rebind are one switch; the window alone would be visible but dead to keyboard input.
-- `--preset WEB` — `mshtml.dll` (~17 MB `.text`) is the only pool entry that reliably fits a ~1 MB compressed mimikatz. Stomping needs a host section with `VirtualSize >= payloadSize`; Phase 9 prints the per-DLL verdict (`OK` / `TOO SMALL`) before packing, so you never ship a build that dies at `Loader_Die(33)`.
+- `--preset WEB` — a large, plausible host for a ~1 MB payload. Not a size requirement any more: the stomp only needs room for the decryptor, so `PRINT` works too. Phase 9 prints the per-host verdict against the decryptor size before packing.
 - `--uac` — mimikatz needs SeDebugPrivilege for LSASS access; the manifest makes the packed process start elevated.
 - `--disable uptime,screen,files` — this is the whole trick. The four sandbox checks are **scored**, and the loader only bails at `score >= 2` (`Evasion_RunChecks`). Disabling three of them leaves `cpu` as the only scorer, so the soft path can never reach the threshold — on any machine, with or without a 1024 px screen, fresh profile or two-minute uptime. Everything else stays armed.
 
@@ -889,9 +899,9 @@ Builder `--preset` selects 3 DLL indices stored in `.rsrc`. Stub resolves names 
 | 7 | wtsapi32.dll | NETWORK |
 | 8 | wlanapi.dll | NETWORK |
 | 9 | bcrypt.dll | (RANDOM-only) |
-| 10 | mshtml.dll | WEB (~17 MB `.text` — fits payloads > 2.5 MB) |
+| 10 | mshtml.dll | WEB (~17 MB `.text`) |
 
-Index 9 (`bcrypt.dll`) is reachable only via `--preset RANDOM`; index 10 (`mshtml.dll`) only via `--preset WEB`. Builder verifies at build time that at least one of the three selected DLLs has an executable section large enough for the payload blob, and warns if none qualify. Index 10 (`mshtml.dll`) is there to allow big payloads to run after being packed.
+Index 9 (`bcrypt.dll`) is reachable only via `--preset RANDOM`; index 10 (`mshtml.dll`) only via `--preset WEB`. Builder verifies at build time that at least one of the three selected DLLs has an executable section large enough for the mutated decryptor (~100 bytes), and warns if none qualify.
 
 </details>
 
