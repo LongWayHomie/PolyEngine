@@ -831,7 +831,7 @@ All Windows API names are replaced at compile time with precomputed Djb2 hashes 
 
 **Forwarded exports:** on Win10/11 many kernel32 exports are forwarders (`InitializeCriticalSection` → `NTDLL.RtlInitializeCriticalSection`, `ExitThread` → `NTDLL.RtlExitUserThread`) — their EAT entries point at `MODULE.Function` ASCII strings inside the export directory, not code. Both `GetProcAddressH` and RunPE's `RunPE_GetExport` detect forwarder RVAs (inside the export directory range) and follow them to the target module's EAT, so payloads (e.g. MinGW CRT init calling `EnterCriticalSection`) never end up executing a string as code.
 
-**API-set contracts:** `GetProcessMitigationPolicy` is forwarded by kernel32 to `api-ms-win-core-processthreads-l1-1-1` (37-char module name). The loader's API-set schema maps that virtual name to KERNELBASE/KERNEL32; walking the returned module's own EAT would loop on the same forwarder. RunPE detects `api-ms-win-*`/`ext-ms-*` targets, resolves them through `GetProcAddress` on the API-set handle (resolved via the API hash table), and uses larger module-name buffers for the contract names.
+**API-set contracts:** `GetProcessMitigationPolicy` is forwarded by kernel32 to `api-ms-win-core-processthreads-l1-1-1` (37-char module name). The loader's API-set schema maps that virtual name to KERNELBASE/KERNEL32; walking the returned module's own EAT would loop on the same forwarder. Both `RunPE_FollowForwarder` and `GetProcAddressH` detect `api-ms-win-*`/`ext-ms-*` targets, map them with `LoadLibraryW` (hashed) and resolve the contract through `GetProcAddress` on the API-set handle; module-name buffers are 96 bytes to cover the contract names.
 
 </details>
 

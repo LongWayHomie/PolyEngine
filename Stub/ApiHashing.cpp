@@ -158,8 +158,43 @@ static FARPROC ResolveForwarder(const char* pFwdString) {
     modA[m] = '\0';
     for (int i = 0; i <= m; i++) modW[i] = (wchar_t)(unsigned char)modA[i];
 
+    SIZE_T modLen = custom_strlen(modA);
+    int isApiSet =
+        (modLen >= 11 && custom_memcmp(modA, "api-ms-win-", 11) == 0) ||
+        (modLen >= 7 && custom_memcmp(modA, "ext-ms-", 7) == 0);
+
     HMODULE hTarget = GetModuleHandleH(HashStringDjb2W(modW));
+
+    /* API-set contracts are virtual: they are not in PEB LDR. LoadLibraryW
+     * maps the contract to its host (KERNELBASE/KERNEL32/...), and
+     * GetProcAddress performs the schema resolution; walking the host's EAT
+     * would loop on the same forwarder. */
+    if (!hTarget && isApiSet) {
+        typedef HMODULE (WINAPI *pfnLoadLibraryW_t)(LPCWSTR);
+        HMODULE hK32 = GetModuleHandleH(g_Hash_kernel32);
+        pfnLoadLibraryW_t pLLW = hK32
+            ? (pfnLoadLibraryW_t)GetProcAddressH(hK32, g_Hash_LoadLibraryW)
+            : NULL;
+        if (pLLW) hTarget = pLLW(modW);
+    }
     if (!hTarget) return NULL;
+
+    if (isApiSet) {
+        typedef FARPROC (WINAPI *pfnGetProcAddress_t)(HMODULE, LPCSTR);
+        HMODULE hK32 = GetModuleHandleH(g_Hash_kernel32);
+        pfnGetProcAddress_t pGPA = hK32
+            ? (pfnGetProcAddress_t)GetProcAddressH(hK32, g_Hash_GetProcAddress)
+            : NULL;
+        if (!pGPA) return NULL;
+        if (*p == '#') {
+            DWORD ord = 0;
+            p++;
+            while (*p >= '0' && *p <= '9') { ord = ord * 10 + (DWORD)(*p - '0'); p++; }
+            return pGPA(hTarget, (LPCSTR)(ULONG_PTR)ord);
+        }
+        return pGPA(hTarget, p);
+    }
+
     if (*p == '#') return NULL;   /* ordinal forwarders not needed by our set */
     return GetProcByNameA(hTarget, p);
 }
