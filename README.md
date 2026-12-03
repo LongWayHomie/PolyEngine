@@ -114,10 +114,10 @@ Identity spoofing:
 
 Verify:
   Builder.exe --verify <packed.exe>
-                             Validate a packed output without running it: exactly one
-                             RT_RCDATA, a PAYLOAD_METADATA block whose magic equals
-                             XOR(key_salt), and consistent blobSize/stubSize.
-                             Exit 0 = OK, 1 = FAIL <reason>.
+                             Validate a packed v2 output without running it: exactly
+                             one RT_RCDATA, a v2 footer, entropy-decodable records,
+                             and valid ChaCha20-Poly1305 tags for both control and
+                             payload records. Exit 0 = OK, 1 = FAIL <reason>.
 
 Examples:
   Builder.exe implant.exe     packed.exe
@@ -522,13 +522,13 @@ Builder.exe
   ├── LZNT1 compress
   ├── CompoundEncrypt (inner cipher: XOR+ROL+ADD+XOR, per-build key)
   ├── MutationEngine → unique polymorphic ASM decryptor per build
-  ├── CryptGenRandom → per-build XTEA key salt + DLL preset indices
-  ├── XTEA-CTR encrypt (outer layer)
-  ├── EntropyEncode (Phase 8.5) — nibble→text shaping, 2x size, ~4.58 bits/byte
+  ├── CryptGenRandom → per-build v2 key material + nonces + DLL preset indices
+  ├── ChaCha20-Poly1305 control + payload records
+  ├── EntropyEncode (Phase 8.5) — text-like shaping of both AEAD records, 2x size
   ├── BuildInfectedPE:
   │     ├── StubMorph_Apply → timestamp, section profile, linker version, Rich synth/strip, island/tag randomize
   │     ├── write stub → output PE
-  │     └── UpdateResource(RT_RCDATA, random id) → [encoded blob (blobSize*2) | 280-byte metadata]
+  │     └── UpdateResource(RT_RCDATA, random id) → [encoded control+payload records | PAYLOAD_FOOTER]
   ├── manifest (always: asInvoker or requireAdministrator with --uac)
   ├── (optional) clone-meta
   ├── DecoyImports (Phase 11.5) — synthetic .idata, benign kernel32 imports
@@ -538,12 +538,12 @@ Builder.exe
 
 Output.exe (= stub_v* variant + StubMorph + .rsrc payload)
   ├── Loader_InitApis          — ApiHashing_InitHashes + resolve kernel32 APIs
-  ├── Loader_LoadPayload       — GetPayloadFromResource (EntropyDecode + 280-byte metadata / opsecFlags)
+  ├── Loader_LoadPayload       — GetPayloadFromResource (footer + EntropyDecode + control AEAD / opsecFlags)
   ├── Loader_BlockDlls         - SetProcessMitigationPolicy(SignaturePolicy, MS-only; only with --blockdlls)
   ├── Loader_Evasion           — HammerDelay + RunChecks (Win32 only, before syscalls)
   ├── Loader_InitSyscalls      — FreshyCalls SSN sort + InitNtApi (HellsHall bind)
   ├── Loader_OpsecPhase        — order depends on POLY_VARIANT (0..3):
-  │     Unhook / StackSpoof_Init / PatchEtw / PatchAmsi / XTEA decrypt / SpoofPeb
+  │     Unhook / StackSpoof_Init / PatchEtw / PatchAmsi / AEAD decrypt / SpoofPeb
   │     (g_Spoof* layout/ABI identical; HellsHall code shapes vary with POLY_SEED)
   ├── Loader_DecryptExec       — ModuleStomp or ModuleOverload; decryptor RX call (RCX=payload);
   │                               LZNT1 decompress; restore stomped .text
@@ -566,10 +566,10 @@ Each inner build also receives `POLY_SEED=0..19`. In addition to `/ORDER`, four 
 
 | Variant | `Loader_OpsecPhase` order |
 |---|---|
-| V0 | Unhook → Spoof → ETW → AMSI → XTEA → PEB |
-| V1 | Spoof → Unhook → XTEA → PEB → ETW → AMSI |
-| V2 | Unhook → Spoof → PEB → XTEA → ETW → AMSI |
-| V3 | Spoof → Unhook → ETW → AMSI → XTEA → PEB |
+| V0 | Unhook → Spoof → ETW → AMSI → AEAD → PEB |
+| V1 | Spoof → Unhook → AEAD → PEB → ETW → AMSI |
+| V2 | Unhook → Spoof → PEB → AEAD → ETW → AMSI |
+| V3 | Spoof → Unhook → ETW → AMSI → AEAD → PEB |
 
 Builder with no `--stub` picks randomly among `stub_v*.bin` in the CWD (`CryptGenRandom`). `--stub <path>` forces one file.
 
@@ -683,12 +683,14 @@ The CompoundEncrypt cipher (XOR→ROL→ADD→XOR on each byte) maps cleanly to 
 
 | Layer | Algorithm | Key source |
 |---|---|---|
-| Outer | XTEA-CTR (128-bit) | Runtime-derived base XOR per-build `CryptGenRandom` salt |
+| Outer | ChaCha20-Poly1305 (RFC 8439, 256-bit key) | Per-build 32-byte key material + independent nonces in the v2 footer |
 | Inner | CompoundEncrypt (XOR+ROL+ADD+XOR) | Per-build `__rdtsc`-seeded compound key, embedded in decryptor stub |
 
-**Outer XTEA key derivation** (`Xtea_DeriveKey`): the 128-bit key is built at runtime from arithmetic on irrational-number constants (φ, √2, √3, √5, √10 scaled to 32 bits). All five seed constants are themselves split into `volatile` XOR pairs (`A ^ B`) so no plaintext irrational constant appears as a 4-byte immediate — recovery requires running the derivation. No contiguous 16-byte key blob exists in the binary. The final key is `derived_base XOR key_salt`, where `key_salt` is 16 bytes of `CryptGenRandom` output stored in `.rsrc` — every build produces a unique keystream.
+Builder generates 32 bytes of key material and two independent 96-bit nonces with `CryptGenRandom`. `PAYLOAD_METADATA_V2` is sealed as `control_record`; `[mutated decryptor][inner ciphertext]` is sealed as `payload_record`. Both use the v2 footer as AAD, so version, lengths and nonces are authenticated. The footer is plaintext because the Stub needs key material and nonce before decoding.
 
-**Dynamic magic (no static YARA anchor):** the `.rsrc` metadata block ends with `magic = key_salt[0]^key_salt[1]^key_salt[2]^key_salt[3]`. The Stub locates the block by scanning backwards and verifying this invariant - there is no fixed metadata magic for a YARA rule to anchor on.
+The key is embedded in the artifact: this is **obfuscation and integrity**, not confidentiality against an analyst who owns the binary. It replaces the former unauthenticated 128-bit XTEA-CTR stream with a 256-bit AEAD.
+
+</details>
 
 </details>
 
@@ -756,14 +758,16 @@ Two implementation notes:
 </details>
 
 <details>
-<summary><b>Entropy shaping — nibble-to-text payload resource</b></summary>
+<summary><b>Entropy shaping — text-like payload resource</b></summary>
 
-A raw XTEA blob sits at ~7.99 bits/byte — the classic *high-entropy resource* heuristic that static scanners flag instantly. `Engine/EntropyCodec.c` maps every byte to **two symbols of a 24-symbol alphabet** drawn from a 37-symbol pool (`a-z` + `0-9` + space), between the XTEA pass (Builder Phase 8.5) and the `.rsrc` write. The alphabet is **per-build**, not a compile-time constant: `EntropyDeriveAlphabet` draws the subset via partial Fisher-Yates, seeded by `key_salt` (a fixed alphabet would be a cross-sample fingerprint — one charset-regex retro-hunt would match every build):
+A raw AEAD blob sits at ~7.99 bits/byte — the classic *high-entropy resource* heuristic that static scanners flag instantly. `Engine/EntropyCodec.c` maps every byte to **two symbols of a 24-symbol alphabet** drawn from a 37-symbol pool (`a-z` + `0-9` + space), between the v2 AEAD records and the `.rsrc` write. The alphabet is **per-build**, seeded by the first 16 bytes of v2 key material.
 
-- `.rsrc` payload entropy drops from ~7.8 to **~4.58 bits/byte**, visually and statistically indistinguishable from text/config data — and unlike the older 16-lowercase-letter codec it contains digits and spaces, so a `[a-z]{4096,}` regex no longer matches the whole resource
+- The codec changes the byte/charset signature; it is **not** a proven entropy reduction. For uniform input the combined histogram is ~4.35 bits/symbol and the positional mean is ~4.02, versus 4.0 for the older nibble codec. Only 256 of 576 possible symbol pairs are legal.
 - cost: 2x resource size
-- `metadata.blobSize` keeps the **decoded** size; the resource physically holds `blobSize*2` encoded bytes immediately before the metadata block
-- Stub derives the identical alphabet from `key_salt` in the metadata and decodes in `GetPayloadFromResource` (`EntropyDecode`, 256-byte reverse table on stack) into the same RW buffer XTEA then decrypts in place — no extra allocation, no crypto change
+- The v2 footer stores control/payload plaintext lengths; there is no separate plaintext `blobSize` metadata field.
+- Stub decodes both records in `GetPayloadFromResource`, opens the control record before evasion checks, and opens the payload record in the OPSEC phase.
+
+</details>
 
 </details>
 
@@ -859,49 +863,31 @@ The PFX is imported with `PKCS12_NO_PERSIST_KEY | PKCS12_PREFER_CNG_KSP | PKCS12
 
 ---
 
-## .rsrc Metadata Block Layout
+## .rsrc v2 Payload Container
 
 Resource payload is **not** fixed at ID 101. At pack time Builder:
 
-1. Draws a `WORD` RT_RCDATA ID via `CryptGenRandom` in range `0x0100..0x7EFF` — nothing in the stub is patched, the ID only has to be unique in the output
-2. Runs `StubMorph_Apply` on the stub image
-3. Writes `UpdateResource(RT_RCDATA, id)` = `[EntropyCodec-shaped XTEA blob (blobSize*2 bytes) | PAYLOAD_METADATA (280 bytes)]`
+1. Draws a `WORD` RT_RCDATA ID via `CryptGenRandom` in range `0x0100..0x7EFF` — nothing in the stub is patched.
+2. Runs `StubMorph_Apply` on the stub image.
+3. Builds `EntropyCodec(control_record || payload_record) || PAYLOAD_FOOTER` and writes it with `UpdateResource(RT_RCDATA, id)`.
 
-At runtime Stub enumerates `RT_RCDATA` with `EnumResourceNamesW` and takes the only entry (CloneMeta never copies RCDATA, so there is exactly one). The metadata block is located by scanning backwards from the end of the resource (up to 128 bytes, tolerating `UpdateResource` alignment padding) and verifying `magic == XOR(key_salt[0..3])`. `Builder.exe --verify <file>` checks the same invariant offline.
-
-<details>
-<summary>Field-by-field layout</summary>
+At runtime the Stub enumerates `RT_RCDATA` and takes the only entry. It locates the 76-byte v2 footer in the last 128 bytes, derives the entropy alphabet from the footer key material, decodes both records, and authenticates/decrypts the control record before evasion checks. The payload record remains encrypted until the OPSEC phase.
 
 ```
-[EntropyCodec-shaped XTEA blob — blobSize*2 bytes, ~4.58 bits/byte]
-[key_salt        : 16 bytes]  per-build random XTEA salt (4 x DWORD)
-[dll_idx0        :  1 byte ]  index into the stub's XOR-encoded DLL pool (target 1)
-[dll_idx1        :  1 byte ]  index into the stub's XOR-encoded DLL pool (target 2)
-[dll_idx2        :  1 byte ]  index into the stub's XOR-encoded DLL pool (target 3)
-[pad             :  1 byte ]  alignment (0x00)
-[origSize        :  4 bytes]  original decompressed PE size (ULONG)
-[stubSize        :  4 bytes]  mutated ASM decryptor size (DWORD)
-[blobSize        :  4 bytes]  DECODED XTEA blob size (DWORD); resource holds blobSize*2 encoded bytes
-[exportHash      :  4 bytes]  Djb2(exportName, key_salt[0]); 0 = none
-[exportArg       : 128 bytes] null-terminated export argument string (zero-padded)
-[spoof_exe       :  64 bytes] ASCII filename for PEB spoof (zero-padded)
-[semaphore_name  :  32 bytes] exec-ctrl semaphore name; empty = default "wuauctl" (zero-padded)
-[sleep_fwd_ms    :  4 bytes]  sleep-fwd check duration (ms); 0 = default 500
-[uptime_min      :  4 bytes]  uptime threshold (minutes); 0 = default 2
-[hammer_ms       :  4 bytes]  API-hammer delay (ms); 0 = default 3000
-[flags           :  4 bytes]  OPSEC_FLAG_* + EVASION_FLAG_* + PAYLOAD_FLAG_* bitmask
-[magic           :  4 bytes]  key_salt[0]^key_salt[1]^key_salt[2]^key_salt[3]
-──────────────────────────────
-Total: 280 bytes  (kMagicOffset = 276)
+[EntropyCodec(control_record || payload_record)]
+[PAYLOAD_FOOTER]
+
+control_record = ChaCha20-Poly1305(PAYLOAD_METADATA_V2)
+payload_record = ChaCha20-Poly1305([mutated decryptor][inner ciphertext])
 ```
+
+The footer contains `magic`, format version 2, algorithm ID, plaintext lengths, 32-byte key material and two independent 12-byte nonces. It is AAD for both records. `PAYLOAD_METADATA_V2` is 256 bytes: sizes, export hash, DLL indices, strings, timing and flags; it is encrypted inside `control_record`.
 
 `flags` bits (see `Engine/OpsecFlags.h`): OPSEC 0–5, evasion/unhook 6–16, `PAYLOAD_FLAG_IS_SHELLCODE` (17), `OPSEC_FLAG_NO_AMSI` (18), `OPSEC_FLAG_NO_BLOCKDLLS` (19), `OPSEC_FLAG_SHOW_CONSOLE` (20), `PAYLOAD_FLAG_AMSI_PATCH` (21), `OPSEC_FLAG_PAYLOAD_STOMP` (22), `OPSEC_FLAG_UNHOOK_ALL` (23).
 
-No fixed value exists anywhere in the block — every field is either random (key_salt, magic) or build-specific. The RT_RCDATA ID is also per-build. YARA cannot anchor on a static byte sequence or a fixed resource ID.
+`Builder.exe --verify <file>` validates the footer, entropy decode, both AEAD tags and sizes without executing the payload. v1/XTEA artifacts are rejected.
 
-**Loader exit codes (Release):** all loader failure paths exit with code `0` via `LOADER_EXIT` (`Stub/Common.h`). Debug builds keep distinct codes for step diagnosis. Evasion detections already exit 0.
-
-</details>
+**Loader exit codes (Release):** all loader failure paths exit with code `0` via `LOADER_EXIT` (`Stub/Common.h`). Debug builds keep distinct codes for step diagnosis.
 
 ---
 
@@ -953,10 +939,10 @@ PolyEngine/
 │   ├── MutationEngine.c/h   — per-build ASM decryptor mutation (Builder)
 │   ├── NtApi.c/h            - NT pointer table (NtApi.c Builder-side; Stub binds via StubNtApi.c/HellsHall)
 │   ├── OpsecFlags.h         — OPSEC_FLAG_* + EVASION_FLAG_* + PAYLOAD_FLAG_* bits
-│   ├── PeBuilder.c/h        — PAYLOAD_METADATA (280 B) + .rsrc inject (random RCDATA id, no stub patching)
+│   ├── PeBuilder.c/h        — v2 resource inject (random RCDATA id, no stub patching)
 │   ├── StubMorph.c/h        — pack-time PE morph: timestamp, section-name profiles, Rich strip, island+tag randomize (Builder only)
 │   ├── RunPE.c/h            — in-process PE map (IAT incl. forwarded exports, relocs, DllMain / EXE EP)
-│   └── Xtea.c/h             — XTEA-CTR + irrational-constant key derivation
+│   └── PayloadAead.c/h     — RFC 8439 ChaCha20-Poly1305 (Builder + Stub)
 ├── Stub/                    — CRT-free runtime; Release|x64 → stub_v0.bin .. stub_v19.bin
     ├── Stub.cpp             — EntryPoint → Loader_* phases; POLY_VARIANT OPSEC order
     ├── PolyIslands.c        — marker-bracketed NOP pads + per-variant decoy blob

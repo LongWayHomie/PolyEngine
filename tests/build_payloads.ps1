@@ -9,6 +9,7 @@ $vcvars = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\
 if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found: $vcvars" }
 
 $src = Join-Path $PSScriptRoot 'payloads'
+$root = Split-Path -Parent $PSScriptRoot
 $bat = Join-Path $env:TEMP 'polyengine_build_payloads.cmd'
 
 @"
@@ -27,6 +28,8 @@ cl /nologo /O1 /MT /W3 "$src\mitigation_probe.c" /Fe:mitigation_probe.exe
 if errorlevel 1 exit /b 5
 cl /nologo /O1 /MT /W3 "$src\peb_probe.c" /Fe:peb_probe.exe
 if errorlevel 1 exit /b 6
+cl /nologo /O2 /W4 "$PSScriptRoot\aead_vectors.c" "$root\Engine\PayloadAead.c" /Fe:aead_vectors.exe
+if errorlevel 1 exit /b 7
 exit /b 0
 "@ | Set-Content -Path $bat -Encoding ASCII
 

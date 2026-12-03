@@ -9,13 +9,21 @@ $scripts = @(
     'stub_text_hashes.ps1',
     'payload_stomp_test.ps1',
     'peb_spoof_test.ps1',
-    'blockdlls_test.ps1'
+    'blockdlls_test.ps1',
+    'format_tamper_test.ps1'
 )
 
 foreach ($s in $scripts) {
     Write-Host "=== $s ==="
     & (Join-Path $PSScriptRoot $s)
     if ($LASTEXITCODE -ne 0) { throw "$s failed (exit $LASTEXITCODE)" }
+}
+
+$aeadTests = Join-Path $PSScriptRoot 'bin\aead_vectors.exe'
+if (Test-Path $aeadTests) {
+    Write-Host '=== aead_vectors ==='
+    & $aeadTests
+    if ($LASTEXITCODE -ne 0) { throw "aead_vectors failed (exit $LASTEXITCODE)" }
 }
 
 $guiTests = Join-Path $PSScriptRoot '..\x64\Release\PolyEngine.GUI.Tests.exe'
