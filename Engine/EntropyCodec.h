@@ -5,7 +5,7 @@
 
 /*
  * ==========================================================================
- *  ENTROPY CODEC — nibble-to-text entropy shaping for the .rsrc payload blob
+ *  ENTROPY CODEC — byte-to-two-symbol entropy shaping for the .rsrc payload blob
  *
  *  CZYM:  Each byte is split into quotient and remainder mod 24; both indices
  *         are mapped to symbols of a 24-symbol alphabet drawn from a 37-symbol

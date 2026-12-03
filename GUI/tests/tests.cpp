@@ -1,4 +1,4 @@
-// tests.cpp — port of the 51 xUnit tests from PolyEngine.GUI.Tests.
+// tests.cpp — 39 unit tests for PolyEngine.GUI.Tests.
 #include "test.h"
 // #include "test.h"
 #include "models.h"
