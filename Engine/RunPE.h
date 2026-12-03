@@ -14,7 +14,7 @@ extern "C" {
  *               geometry is bounds-checked against it before any dereference.
  * exportHash  — Djb2 hash of the DLL export to invoke after DllMain, seeded with exportSeed.
  *               Pass 0 to skip export invocation (always ignored for EXE payloads).
- * exportSeed  — per-build seed for Djb2 (key_salt[0] from .rsrc); eliminates FIXED_DJB2_SEED.
+ * exportSeed  — per-build seed for Djb2 (first key-material DWORD from the v2 footer).
  * pExportArg  — null-terminated string passed to the export function, or NULL.
  * PreExecuteCb — called after all syscalls complete, just before handing over to the payload.
  *                Use for OPSEC cleanup (e.g., StackSpoof_Cleanup).

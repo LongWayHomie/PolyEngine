@@ -176,7 +176,8 @@
     <ClCompile Include="..\Engine\StubMorph.c" />
     <ClCompile Include="..\Engine\NtApi.c" />
     <ClCompile Include="..\Engine\MutationEngine.c" />
-    <ClCompile Include="..\Engine\Xtea.c" />
+    <ClCompile Include="..\Engine\PayloadAead.c" />
+    <ClCompile Include="..\Engine\PayloadEnvelope.c" />
     <ClCompile Include="Builder.cpp" />
     <ClCompile Include="CloneMeta.cpp" />
     <ClCompile Include="PeSigning.cpp" />
@@ -191,7 +192,9 @@
     <ClInclude Include="..\Engine\StubMorph.h" />
     <ClInclude Include="..\Engine\MutationEngine.h" />
     <ClInclude Include="..\Engine\NtApi.h" />
-    <ClInclude Include="..\Engine\Xtea.h" />
+    <ClInclude Include="..\Engine\PayloadFormat.h" />
+    <ClInclude Include="..\Engine\PayloadAead.h" />
+    <ClInclude Include="..\Engine\PayloadEnvelope.h" />
     <ClInclude Include="..\Engine\OpsecFlags.h" />
     <ClInclude Include="CloneMeta.h" />
     <ClInclude Include="PeSigning.h" />

@@ -5,7 +5,7 @@
  * and are invoked by the Windows Loader BEFORE AddressOfEntryPoint receives
  * control.  This means:
  *   - ApiHashing_InitHashes() has NOT been called yet.
- *   - The XTEA key has NOT been derived; no payload is in memory.
+ *   - The v2 AEAD key has NOT been derived; no payload is in memory.
  *   - ntdll and kernel32 ARE mapped; the process heap IS initialised.
  *
  * As a consequence, the only safe primitives available here are:

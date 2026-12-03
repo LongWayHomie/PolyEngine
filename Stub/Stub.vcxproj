@@ -223,7 +223,8 @@
     <ClCompile Include="..\Engine\Crypto.c" />
     <ClCompile Include="..\Engine\EntropyCodec.c" />
     <ClCompile Include="..\Engine\RunPE.c" />
-    <ClCompile Include="..\Engine\Xtea.c" />
+    <ClCompile Include="..\Engine\PayloadAead.c" />
+    <ClCompile Include="..\Engine\PayloadEnvelope.c" />
     <ClCompile Include="StackSpoof.c" />
     <ClCompile Include="Stub.cpp" />
     <ClCompile Include="Common.c" />
@@ -244,7 +245,9 @@
     <ClInclude Include="..\Engine\EntropyCodec.h" />
     <ClInclude Include="..\Engine\RunPE.h" />
     <ClInclude Include="..\Engine\NtApi.h" />
-    <ClInclude Include="..\Engine\Xtea.h" />
+    <ClInclude Include="..\Engine\PayloadFormat.h" />
+    <ClInclude Include="..\Engine\PayloadAead.h" />
+    <ClInclude Include="..\Engine\PayloadEnvelope.h" />
     <ClInclude Include="Common.h" />
     <ClInclude Include="ApiHashing.h" />
     <ClInclude Include="Payload.h" />

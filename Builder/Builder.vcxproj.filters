@@ -35,7 +35,10 @@
     <ClCompile Include="..\Engine\PeBuilder.c">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="..\Engine\Xtea.c">
+    <ClCompile Include="..\Engine\PayloadAead.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Engine\PayloadEnvelope.c">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="PeSigning.cpp">
@@ -73,7 +76,13 @@
     <ClInclude Include="..\Engine\DecoyImports.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="..\Engine\Xtea.h">
+    <ClInclude Include="..\Engine\PayloadFormat.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\PayloadAead.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\PayloadEnvelope.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\Engine\OpsecFlags.h">

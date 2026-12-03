@@ -11,8 +11,8 @@
 
 /* 24 symbols because 24 * 24 = 576 >= 256: every byte maps to exactly one
  * symbol pair with no rejection loop, so the encoded size stays exactly 2x the
- * decoded size (metadata.blobSize keeps the DECODED size, Stub derives the
- * physical footprint as blobSize * 2 — that invariant must not move). */
+ * decoded size (the v2 footer keeps the plaintext lengths, Stub derives the
+ * physical footprint as 2x that size — that invariant must not move). */
 #define ALPHA_SIZE      24
 
 /* Symbols actually written to the caller's buffer. Both call sites size it 16
@@ -72,7 +72,7 @@ static void EntropyExpand(const BYTE* seed, BYTE* alphabet) {
     }
 }
 
-void EntropyDeriveAlphabet(const BYTE* key_salt, BYTE* outAlphabet) {
+void EntropyDeriveAlphabet(const BYTE* key_seed, BYTE* outAlphabet) {
     BYTE   pool[POOL_SIZE];
     UINT64 lo = 0, hi = 0, state;
     int    i;
@@ -82,8 +82,8 @@ void EntropyDeriveAlphabet(const BYTE* key_salt, BYTE* outAlphabet) {
     /* Fold the 128-bit salt into a 64-bit PRNG state (LE loads — both Builder
      * and Stub run on x64 Windows, so this is deterministic across the two). */
     for (i = 0; i < 8; i++) {
-        lo |= (UINT64)key_salt[i]     << (i * 8);
-        hi |= (UINT64)key_salt[8 + i] << (i * 8);
+        lo |= (UINT64)key_seed[i]     << (i * 8);
+        hi |= (UINT64)key_seed[8 + i] << (i * 8);
     }
     state = lo ^ (hi * 0x9E3779B97F4A7C15ULL);
     if (state == 0) state = 0x9E3779B97F4A7C15ULL; /* xorshift sticks at zero */

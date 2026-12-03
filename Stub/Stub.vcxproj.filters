@@ -44,7 +44,10 @@
     <ClCompile Include="ModuleStomping.c">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="..\Engine\Xtea.c">
+    <ClCompile Include="..\Engine\PayloadAead.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Engine\PayloadEnvelope.c">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Evasion.cpp">
@@ -100,7 +103,13 @@
     <ClInclude Include="ModuleStomping.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="..\Engine\Xtea.h">
+    <ClInclude Include="..\Engine\PayloadFormat.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\PayloadAead.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\PayloadEnvelope.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Evasion.h">

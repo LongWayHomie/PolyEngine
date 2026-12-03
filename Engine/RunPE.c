@@ -41,9 +41,9 @@ typedef HMODULE (WINAPI *pfnLoadLibraryW)(LPCWSTR);
 #define RELOC_64BIT_FIELD   10
 
 /* Export hash seed is no longer a fixed compile-time constant.
- * The seed is key_salt[0] — a per-build CryptGenRandom DWORD already in .rsrc.
- * Builder computes exportHash = Djb2(name, key_salt[0]) and stores it.
- * Stub reads key_salt[0] before zeroing it and passes it to RunPE(). */
+ * The seed is the first DWORD of the per-build v2 key material in the footer.
+ * Builder computes exportHash = Djb2(name, key[0..3]) and stores it.
+ * Stub reads key[0..3] before wiping the footer and passes it to RunPE(). */
 
 typedef BOOL  (WINAPI* DLLMAIN_T)(HINSTANCE, DWORD, LPVOID);
 typedef VOID  (NTAPI*  TLS_CALLBACK_T)(PVOID, DWORD, PVOID);

@@ -11,27 +11,25 @@
  *         are mapped to symbols of a 24-symbol alphabet drawn from a 37-symbol
  *         pool (a-z, 0-9, space).  Encoded size = 2x decoded size.
  *
- *  DLACZEGO: A raw XTEA blob sits at ~7.99 bits/byte — the classic
+ *  DLACZEGO: A raw AEAD/encrypted blob sits at ~7.99 bits/byte — the classic
  *         "high-entropy resource" heuristic every static scanner flags.
- *         After shaping, the resource measures ~4.6 bits/byte over printable
- *         text symbols, visually and statistically indistinguishable from
- *         text/config data at a glance.  The pool carries digits and space so
- *         the result is not a uniform wall of lowercase letters with no
- *         whitespace — that shape is itself a signature.
+ *         After shaping, the resource uses the 24-symbol text alphabet, but
+ *         it is not a proven entropy reduction: the combined histogram is
+ *         ~4.35 bits/symbol and the positional mean is ~4.02.  The pool carries
+ *         digits and space so the result is not a uniform wall of lowercase
+ *         letters, but the legal-pair structure remains a fingerprint.
  *
  *         The alphabet is NOT a compile-time constant: a fixed 24-symbol
  *         set would be a cross-sample fingerprint — one charset regex
  *         retro-hunt would match every build ever made.  EntropyDeriveAlphabet
- *         draws a per-build subset from the pool, seeded by key_salt, so each
- *         build carries a different charset and no alphabet bytes appear in
- *         either binary.
+ *         draws a per-build subset from the pool, seeded by the first 16 bytes
+ *         of v2 key material, so each build carries a different charset.
  *
- *  JAK:    Builder runs EntropyEncode after XTEA (Phase 8.5); the metadata
- *         blobSize keeps the DECODED size, so Stub derives the encoded
- *         footprint as blobSize*2 and runs EntropyDecode in place of the old
- *         memcpy in GetPayloadFromResource. Both sides call
- *         EntropyDeriveAlphabet with the same key_salt first — the derivation
- *         is deterministic (xorshift64 over the 128-bit salt). 24 symbols keep
+ *  JAK:    Builder runs EntropyEncode after the two v2 AEAD records; the v2
+ *         footer keeps plaintext lengths, so Stub derives the encoded footprint
+ *         and runs EntropyDecode before opening the records. Both sides call
+ *         EntropyDeriveAlphabet with the same key material first — the derivation
+ *         is deterministic (xorshift64 over the 128-bit seed). 24 symbols keep
  *         24*24 >= 256, so two symbols per byte always suffice and the 2x
  *         invariant holds without a rejection loop.
  * ==========================================================================
@@ -41,10 +39,10 @@
 extern "C" {
 #endif
 
-/* key_salt: 16 bytes from PAYLOAD_METADATA.  outAlphabet: caller buffer,
+/* key_seed: first 16 bytes of v2 key material.  outAlphabet: caller buffer,
  * 16 bytes — the first 16 of the 24 symbols; the remaining 8 are expanded
  * deterministically inside the codec (see EntropyExpand). */
-void EntropyDeriveAlphabet(const BYTE* key_salt, BYTE* outAlphabet);
+void EntropyDeriveAlphabet(const BYTE* key_seed, BYTE* outAlphabet);
 
 /* in: decoded bytes, inLen bytes.  out: caller buffer of inLen*2 bytes.
  * alphabet: 16 seeded symbols from EntropyDeriveAlphabet. */
