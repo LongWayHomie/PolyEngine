@@ -494,9 +494,9 @@ Each `stub_v*.bin` is a PE with linker entry `EntryPoint` only (no CRT). Variant
 
 MASM: `Stub.vcxproj` → `HellsHall.asm`; Builder → `Engine/DecryptorStub.asm`. No CMake, no Makefile.
 
-The solution also builds **PolyEngine.GUI** (native Win32 + OpenGL3 + Dear ImGui, vendored in-tree) and its test runner. Both land in `x64/Release/` next to `Builder.exe` and `stub_v*.bin` — the GUI resolves Builder/stub paths from its own directory, so it works straight after the build with zero configuration. Run `x64/Release/PolyEngine.GUI.exe`; run `x64/Release/PolyEngine.GUI.Tests.exe` to execute the unit tests (38 tests, no external framework). GUI projects are x64-only and are skipped in Release|x86 solution builds.
+The solution also builds **PolyEngine.GUI** (native Win32 + OpenGL3 + Dear ImGui, vendored in-tree) and its test runner. Both land in `x64/Release/` next to `Builder.exe` and `stub_v*.bin` — the GUI resolves Builder/stub paths from its own directory, so it works straight after the build with zero configuration. Run `x64/Release/PolyEngine.GUI.exe`; run `x64/Release/PolyEngine.GUI.Tests.exe` to execute the unit tests (39 tests / 86 assertions, no external framework). GUI projects are x64-only and are skipped in Release|x86 solution builds.
 
-**Functional tests:** `tests/run_all.ps1` runs the whole suite in order. Individually: `tests/build_payloads.ps1` once, then `tests/run_matrix.ps1` (EXE/GUI/DLL/shellcode; default `-Variants 0,6,9,16` covers every `POLY_SEED` axis), `tests/verify_stub_variants.ps1` (every stub, `--overload`) and `tests/stub_text_hashes.ps1` (distinct `.text` hashes). Feature-specific: `tests/payload_stomp_test.ps1` (MEM_PRIVATE → MEM_IMAGE), `tests/peb_spoof_test.ps1` (LDR names) and `tests/blockdlls_test.ps1` (MicrosoftSignedOnly bit). Do not run matrix/verify concurrently — they share the payloads' fixed `%TEMP%\polyengine_tests` marker directory.
+**Functional tests:** `tests/run_all.ps1` runs the whole suite in order. Individually: `tests/build_payloads.ps1` once (also compiles `aead_vectors.exe`), then `tests/run_matrix.ps1` (EXE/GUI/DLL/shellcode; default `-Variants 0,6,9,16` covers every `POLY_SEED` axis), `tests/verify_stub_variants.ps1` (every stub, `--overload`) and `tests/stub_text_hashes.ps1` (distinct `.text` hashes). Feature-specific: `tests/payload_stomp_test.ps1` (MEM_PRIVATE → MEM_IMAGE), `tests/peb_spoof_test.ps1` (LDR names) and `tests/blockdlls_test.ps1` (MicrosoftSignedOnly bit), `tests/format_tamper_test.ps1` (fresh v2 accepted; modified nonce/payload rejected) and `tests/bin/aead_vectors.exe` (RFC 8439 vectors and tamper checks). Do not run matrix/verify concurrently — they share the payloads' fixed `%TEMP%\polyengine_tests` marker directory.
 
 ![GUI-1](images/gui_1.png)
 
@@ -522,7 +522,7 @@ Builder.exe
   ├── LZNT1 compress
   ├── CompoundEncrypt (inner cipher: XOR+ROL+ADD+XOR, per-build key)
   ├── MutationEngine → unique polymorphic ASM decryptor per build
-  ├── CryptGenRandom → per-build v2 key material + nonces + DLL preset indices
+  ├── CryptGenRandom → per-build v2 key material + nonces
   ├── ChaCha20-Poly1305 control + payload records
   ├── EntropyEncode (Phase 8.5) — text-like shaping of both AEAD records, 2x size
   ├── BuildInfectedPE:
@@ -573,7 +573,7 @@ Each inner build also receives `POLY_SEED=0..19`. In addition to `/ORDER`, four 
 
 Builder with no `--stub` picks randomly among `stub_v*.bin` in the CWD (`CryptGenRandom`). `--stub <path>` forces one file.
 
-Cost: ~26 s on 16 cores, ~130 s single-threaded. `tests/stub_text_hashes.ps1` still proves **20/20 distinct binaries**, but after `POLY_SEED` it no longer isolates `/ORDER`: seeds differ even with `/ORDER` inert. A `/Gy`-off regression would need a COMDAT/order-file check of its own — the hash count alone would not catch it.
+Cost: the full 20-variant rebuild is machine-dependent; v2 adds AEAD code, and the previous ~26 s / ~130 s figures were not remeasured. `tests/stub_text_hashes.ps1` still proves **20/20 distinct binaries**, but after `POLY_SEED` it no longer isolates `/ORDER`: seeds differ even with `/ORDER` inert. A `/Gy`-off regression would need a COMDAT/order-file check of its own — the hash count alone would not catch it.
 
 </details>
 
@@ -692,8 +692,6 @@ The key is embedded in the artifact: this is **obfuscation and integrity**, not 
 
 </details>
 
-</details>
-
 <details>
 <summary><b>TLS Callback Anti-Debug</b></summary>
 
@@ -758,16 +756,14 @@ Two implementation notes:
 </details>
 
 <details>
-<summary><b>Entropy shaping — text-like payload resource</b></summary>
+<summary><b>Entropy shaping - text-like payload resource</b></summary>
 
-A raw AEAD blob sits at ~7.99 bits/byte — the classic *high-entropy resource* heuristic that static scanners flag instantly. `Engine/EntropyCodec.c` maps every byte to **two symbols of a 24-symbol alphabet** drawn from a 37-symbol pool (`a-z` + `0-9` + space), between the v2 AEAD records and the `.rsrc` write. The alphabet is **per-build**, seeded by the first 16 bytes of v2 key material.
+A raw AEAD blob sits at ~7.99 bits/byte - the classic *high-entropy resource* heuristic that static scanners flag instantly. `Engine/EntropyCodec.c` maps every byte to **two symbols of a 24-symbol alphabet** drawn from a 37-symbol pool (`a-z` + `0-9` + space), between the v2 AEAD records and the `.rsrc` write. The alphabet is **per-build**, seeded by the first 16 bytes of v2 key material.
 
 - The codec changes the byte/charset signature; it is **not** a proven entropy reduction. For uniform input the combined histogram is ~4.35 bits/symbol and the positional mean is ~4.02, versus 4.0 for the older nibble codec. Only 256 of 576 possible symbol pairs are legal.
 - cost: 2x resource size
 - The v2 footer stores control/payload plaintext lengths; there is no separate plaintext `blobSize` metadata field.
 - Stub decodes both records in `GetPayloadFromResource`, opens the control record before evasion checks, and opens the payload record in the OPSEC phase.
-
-</details>
 
 </details>
 
@@ -867,7 +863,7 @@ The PFX is imported with `PKCS12_NO_PERSIST_KEY | PKCS12_PREFER_CNG_KSP | PKCS12
 
 Resource payload is **not** fixed at ID 101. At pack time Builder:
 
-1. Draws a `WORD` RT_RCDATA ID via `CryptGenRandom` in range `0x0100..0x7EFF` — nothing in the stub is patched.
+1. Draws a `WORD` RT_RCDATA ID via `CryptGenRandom` in range `0x0100..0x7EFF` - nothing in the stub is patched.
 2. Runs `StubMorph_Apply` on the stub image.
 3. Builds `EntropyCodec(control_record || payload_record) || PAYLOAD_FOOTER` and writes it with `UpdateResource(RT_RCDATA, id)`.
 
@@ -883,7 +879,7 @@ payload_record = ChaCha20-Poly1305([mutated decryptor][inner ciphertext])
 
 The footer contains `magic`, format version 2, algorithm ID, plaintext lengths, 32-byte key material and two independent 12-byte nonces. It is AAD for both records. `PAYLOAD_METADATA_V2` is 256 bytes: sizes, export hash, DLL indices, strings, timing and flags; it is encrypted inside `control_record`.
 
-`flags` bits (see `Engine/OpsecFlags.h`): OPSEC 0–5, evasion/unhook 6–16, `PAYLOAD_FLAG_IS_SHELLCODE` (17), `OPSEC_FLAG_NO_AMSI` (18), `OPSEC_FLAG_NO_BLOCKDLLS` (19), `OPSEC_FLAG_SHOW_CONSOLE` (20), `PAYLOAD_FLAG_AMSI_PATCH` (21), `OPSEC_FLAG_PAYLOAD_STOMP` (22), `OPSEC_FLAG_UNHOOK_ALL` (23).
+`flags` bits (see `Engine/OpsecFlags.h`): OPSEC 0-5, evasion/unhook 6-16, `PAYLOAD_FLAG_IS_SHELLCODE` (17), `OPSEC_FLAG_NO_AMSI` (18), `OPSEC_FLAG_NO_BLOCKDLLS` (19), `OPSEC_FLAG_SHOW_CONSOLE` (20), `PAYLOAD_FLAG_AMSI_PATCH` (21), `OPSEC_FLAG_PAYLOAD_STOMP` (22), `OPSEC_FLAG_UNHOOK_ALL` (23).
 
 `Builder.exe --verify <file>` validates the footer, entropy decode, both AEAD tags and sizes without executing the payload. v1/XTEA artifacts are rejected.
 
@@ -935,13 +931,15 @@ PolyEngine/
 │   ├── Crypto.c/h           — CompoundEncrypt inner cipher (XOR+ROL+ADD+XOR)
 │   ├── DecoyImports.c/h     — synthetic benign .idata for the packed output (Builder Phase 11.5)
 │   ├── DecryptorStub.asm    — 34-byte polymorphic decryptor template
-│   ├── EntropyCodec.c/h     — nibble→text entropy shaping of the .rsrc payload (Builder + Stub)
+│   ├── EntropyCodec.c/h     — byte→two-symbol entropy shaping of the .rsrc payload (Builder + Stub)
 │   ├── MutationEngine.c/h   — per-build ASM decryptor mutation (Builder)
 │   ├── NtApi.c/h            - NT pointer table (NtApi.c Builder-side; Stub binds via StubNtApi.c/HellsHall)
 │   ├── OpsecFlags.h         — OPSEC_FLAG_* + EVASION_FLAG_* + PAYLOAD_FLAG_* bits
 │   ├── PeBuilder.c/h        — v2 resource inject (random RCDATA id, no stub patching)
 │   ├── StubMorph.c/h        — pack-time PE morph: timestamp, section-name profiles, Rich strip, island+tag randomize (Builder only)
 │   ├── RunPE.c/h            — in-process PE map (IAT incl. forwarded exports, relocs, DllMain / EXE EP)
+│   ├── PayloadFormat.h     — v2 footer + PAYLOAD_METADATA_V2 (Builder + Stub)
+│   ├── PayloadEnvelope.c/h — footer/record parser + AAD verification (Builder + Stub)
 │   └── PayloadAead.c/h     — RFC 8439 ChaCha20-Poly1305 (Builder + Stub)
 ├── Stub/                    — CRT-free runtime; Release|x64 → stub_v0.bin .. stub_v19.bin
     ├── Stub.cpp             — EntryPoint → Loader_* phases; POLY_VARIANT OPSEC order
@@ -952,7 +950,7 @@ PolyEngine/
     ├── HellsHall.asm        - indirect syscall + Moonwalk RSP pivot (ABI/layout deny-list; shapes vary with POLY_SEED)
     ├── ModuleStomping.c/h   — ModuleStomp_Alloc / ModuleOverload_Alloc
     ├── Opsec.c/h            — ETW patch, AMSI patch, PEB spoof
-    ├── Payload.c/h          — EnumResourceNamesW payload lookup, metadata decrypt, decompress
+    ├── Payload.c/h          — EnumResourceNamesW payload lookup, footer parse, control AEAD, decompress
     ├── StubNtApi.c          — Sys_Nt* wrappers → HellsHall
     ├── Structs.h            — NT structs (no DDK)
     ├── Syscalls.c/h         — FreshyCalls SSN sort, syscall;ret trampoline in ntdll .text
@@ -973,7 +971,7 @@ PolyEngine/
 
 - Windows 10/11 x64 target
 - Visual Studio 2022 (MSVC v143) — no external libraries
-- Stub: zero CRT dependency (`/NODEFAULTLIB`), no `malloc`/`free`, no `<string.h>`
+- Stub: zero CRT dependency (`/NODEFAULTLIB`), no `malloc`/`free`; shared C files may include standard headers, but `memset`/`memcpy` resolve to `Stub/Common.c`
 
 ---
 
