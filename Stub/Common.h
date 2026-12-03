@@ -2,8 +2,8 @@
 
 #include <Windows.h>
 
-/* Per-binary index 0..19 (PolyInnerVariant). POLY_VARIANT picks the OPSEC
- * phase order; POLY_SEED drives additional code-path diversity below. */
+/* POLY_SEED is the per-binary index 0..19; POLY_VARIANT is 0..3 and picks the
+ * OPSEC phase order. POLY_SEED drives additional code-path diversity below. */
 #ifndef POLY_SEED
 #define POLY_SEED 0
 #endif

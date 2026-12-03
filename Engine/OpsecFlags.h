@@ -12,23 +12,23 @@
 #define OPSEC_FLAG_NO_ETW           (1u << 0)  /* skip Opsec_PatchEtw()              */
 #define OPSEC_FLAG_NO_CALLSTACK     (1u << 1)  /* skip StackSpoof_Init()/Cleanup     */
 #define OPSEC_FLAG_NO_PEB           (1u << 2)  /* skip Opsec_SpoofPeb()              */
-#define OPSEC_FLAG_NO_TLS           (1u << 3)  /* patch TLS guard in stub.bin        */
+#define OPSEC_FLAG_NO_TLS           (1u << 3)  /* runtime flag: suppress TLS-debug exit; no stub patch */
 #define OPSEC_FLAG_MODULE_OVERLOAD  (1u << 4)  /* use NtCreateSection/NtMapView      */
                                                /* instead of LoadLibraryW stomping   */
 #define OPSEC_FLAG_KEEP_ALIVE       (1u << 5)  /* ExitThread(0) instead of           */
                                                /* ExitProcess after RunPE returns —  */
                                                /* keeps beacon threads running        */
 
-/* ── Evasion check disable flags (bits 6–16) ────────────────────────────────
+/* ── Evasion check disable flags (bits 6–11 and 13–16) ───────────────────────
  *
  * By default ALL evasion checks and the hammering delay are active.
  * Each NO_ flag disables one specific check.  EVASION_FLAG_NO_ALL disables
  * everything in one bit — useful for debugging or clean-room testing.
  *
- * Consistent with OPSEC_FLAG_NO_* pattern: features are opt-out.
+ * Bit 12 is the opt-in OPSEC_FLAG_UNHOOK, not an evasion disable flag.
  *
  * These bits occupy the same DWORD as the OPSEC flags — no metadata change.
- * Builder encodes them via --no-check-* / --no-evasion CLI options.
+ * Builder encodes them via --disable <token> (see kDisableMap).
  * Stub reads them via opsecFlags from GetPayloadFromResource().
  * --------------------------------------------------------------------------- */
 #define EVASION_FLAG_NO_HAMMER       (1u << 6)   /* skip VirtualAlloc/Free hammer    */
@@ -45,7 +45,8 @@
 
 /* ── Payload format flag (bit 17) ──────────────────────────────────────────
  *
- * Set by Builder when the input file is raw shellcode (no MZ header).
+ * Set by Builder when the input is raw shellcode, including MZ-prefixed
+ * evasive shellcode that fails the PE classification checks.
  * Stub skips RunPE and instead flips the decompressed buffer RW→RX and
  * calls it directly as a void(*)(void) function pointer.
  * -------------------------------------------------------------------------- */

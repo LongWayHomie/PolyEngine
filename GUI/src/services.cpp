@@ -487,7 +487,7 @@ BuildResult BuilderRunner::run(const BuildConfig& config, const std::wstring& bu
 
     bool cancelled = cancelRequested.load();
     if (cancelled) {
-        // Wait for the tree to actually die (job kills children asynchronously).
+        // Wait for Builder.exe; the job (closed below) kills surviving descendants.
         WaitForSingleObject(pi.hProcess, 3000);
     }
 
@@ -545,8 +545,9 @@ static std::string sha256OfFile(const std::wstring& path) {
     return hex;
 }
 
-// Reads the PE cert directory issuer via CryptQueryObject — reports who the file
-// CLAIMS to be signed by (including --clone-meta certs) without verifying the hash.
+// Reads the PE cert directory subject display name via CryptQueryObject — reports
+// who the file CLAIMS to be signed by (including --clone-meta certs) without
+// verifying the hash. The field is named signatureIssuer for compatibility.
 static std::string signatureIssuerOf(const std::wstring& path) {
     HCERTSTORE store = nullptr;
     HCRYPTMSG msg = nullptr;

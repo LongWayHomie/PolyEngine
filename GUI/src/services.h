@@ -74,7 +74,7 @@ struct AppSettings {
     std::wstring builderPath;
     std::wstring stubDirectory;
     std::wstring outputDirectory;
-    std::string language = "en"; // "en" | "pl"
+    std::string language = "en"; // only "en" implemented; legacy "pl" tolerated
     std::shared_ptr<BuildConfig> lastConfig;
 
     static AppSettings load(const std::wstring& baseDirectory);

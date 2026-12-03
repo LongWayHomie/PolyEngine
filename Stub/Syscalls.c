@@ -13,7 +13,7 @@ typedef struct _SYSCALL_ENTRY {
     DWORD Hash;
     DWORD RVA;
     DWORD SSN;
-    PVOID SyscallAddr; /* this stub's own `syscall; ret`, NULL when hooked */
+    PVOID SyscallAddr; /* this stub's own `syscall; ret`; NULL when no intact tail is found */
     DWORD Order;       /* export-table insertion order; stable tie-breaker */
 } SYSCALL_ENTRY, *PSYSCALL_ENTRY;
 
@@ -22,8 +22,8 @@ static SYSCALL_ENTRY g_Syscalls[MAX_SYSCALLS];
 static DWORD g_SyscallCount = 0;
 static PVOID g_CleanTrampoline = NULL;
 
-/* ntdll Zw* exports come out of the export table nearly in RVA order, so
- * insertion sort is effectively O(n) almost every time. Half of the loader
+/* Export names are alphabetical, not RVA-ordered, so insertion sort is O(n^2)
+ * worst case; that is acceptable for the ~500 Zw* entries. Half of the loader
  * variants use selection sort instead: same result, different code shape. */
 static void SortSyscalls() {
 #if (POLY_SEED & 2)
@@ -90,12 +90,12 @@ static PVOID FindStubSyscallSite(PBYTE pBase, DWORD imageSize, DWORD rva) {
             return (PVOID)(pStub + i);
     }
 
-    /* Hooked or otherwise re-encoded stub — caller falls back to the global
-     * clean trampoline. */
+    /* No intact `syscall; ret` found in the scan window (forwarder or rewritten
+     * tail) — caller falls back to the shared clean trampoline. */
     return NULL;
 }
 
-// Parse a given ntdll image and extract RVAs of all Zw/Nt* functions
+// Parse a given ntdll image and extract RVAs of Zw* functions
 static BOOL ParseNtdllSyscalls(PBYTE pBase) {
     PIMAGE_DOS_HEADER pDos = (PIMAGE_DOS_HEADER)pBase;
     if (pDos->e_magic != IMAGE_DOS_SIGNATURE) return FALSE;
@@ -152,11 +152,10 @@ static BOOL ParseNtdllSyscalls(PBYTE pBase) {
 /* Scans .text for the FIRST `syscall; ret` (0F 05 C3).
  *
  * This is now only the fallback trampoline: every Zw* stub that still carries
- * its own tail gets a dedicated site via FindStubSyscallSite.  A stub that was
- * hooked or re-encoded loses its tail, and those calls land here instead.
- * The shared site is not inside any Zw* stub, so SSN and syscall RIP disagree
- * for calls routed through it — acceptable for the rare hooked stub, not as
- * the default path.
+ * its own tail gets a dedicated site via FindStubSyscallSite.  A stub whose
+ * tail is absent from the scan window (forwarder or rewritten tail) lands here.
+ * The shared site may itself be inside a stub, but not necessarily the stub
+ * owning the requested SSN, so SSN↔RIP coherence is not guaranteed on this path.
  *
  * The 3-byte sequence is the standard tail of every Nt* stub.  EDR userland
  * inline hooks target the *entry point* of exported Nt* functions (first
@@ -176,7 +175,7 @@ static PVOID FindCleanTrampoline(PBYTE pBase) {
     PIMAGE_DOS_HEADER pDos = (PIMAGE_DOS_HEADER)pBase;
     PIMAGE_NT_HEADERS pNt = (PIMAGE_NT_HEADERS)(pBase + pDos->e_lfanew);
 
-    /* need RUNTIME_FUNCTION coverage — FindJmpRbxGadget already does this,
+    /* need RUNTIME_FUNCTION coverage — FindJmpRbxGadgets already does this,
      * trampoline should too so EDR stack walkers don't flag the site */
     IMAGE_DATA_DIRECTORY pdataDir = pNt->OptionalHeader.DataDirectory[3]; /* IMAGE_DIRECTORY_ENTRY_EXCEPTION */
     PRUNTIME_FUNCTION pRF = NULL;
@@ -235,11 +234,8 @@ BOOL Syscalls_Init(void) {
 BOOL Syscalls_GetParamsByHash(DWORD dwApiHash, PDWORD pdwSsn, PVOID* ppTrampoline) {
     if (!pdwSsn || !ppTrampoline || !g_CleanTrampoline) return FALSE;
 
-    // Use the Zw* equivalent hash for Nt* functions.
-    // Usually Nt and Zw resolve to the same SSN and logic, but this array is built using Zw names.
-    // In this StubNtApi mappings, if we use HASH_Nt*, we should search for HASH_Zw*
-    // A simple trick: if we didn't find the hash, we can search by replacing 'N'/'t' with 'Z'/'w' before hashing.
-    // But since ApiHashing hashes the exact string, the caller must pass the HASH of the Zw function or we check both.
+    // The table is keyed by Zw* names only. Callers must pass the Zw* hash;
+    // there is no Nt*→Zw* fallback or dual-hash lookup in this function.
     for (DWORD i = 0; i < g_SyscallCount; i++) {
         if (g_Syscalls[i].Hash == dwApiHash) {
             *pdwSsn = g_Syscalls[i].SSN;

@@ -8,7 +8,8 @@
  *
  * Pipeline:
  *   PFXImportCertStore       — open the .pfx into an in-memory cert store
- *   CertFindCertificateInStore(HAS_PRIVATE_KEY) — pick the signing cert
+ *   CertFindCertificateInStore(HAS_PRIVATE_KEY) — first cert with a private key;
+ *                              no EKU/validity selection is performed
  *   LoadLibrary mssign32     — resolve SignerSignEx2 at runtime
  *   SignerSignEx2            — signs the PE in place; optionally counter-
  *                              signs with an RFC 3161 timestamp authority
@@ -188,7 +189,7 @@ typedef HRESULT (WINAPI* PFN_SignerSignEx2)(
     LPVOID                   pReserved
 );
 
-/* Convert UTF-8/ANSI argv string to a heap-allocated wide string.
+/* Convert ANSI (CP_ACP) argv string to a heap-allocated wide string.
  * Caller frees with HeapFree(GetProcessHeap(), 0, ptr). Returns NULL on
  * failure or if input is NULL/empty. */
 static LPWSTR AnsiToWideAlloc(const char* s) {
@@ -285,8 +286,9 @@ BOOL SignPeWithPfx(const char* outputPath,
      * (PowerShell New-SelfSignedCertificate, OpenSSL 3.x) leave the key in a
      * shape that SignerSignEx2 rejects with NTE_BAD_TYPE.
      *
-     * PKCS12_INCLUDE_EXTENDED_PROPERTIES preserves key-usage hints (Code
-     * Signing EKU, AT_SIGNATURE vs AT_KEYEXCHANGE) that the signer reads. */
+     * PKCS12_INCLUDE_EXTENDED_PROPERTIES preserves PFX extended properties
+     * (e.g. friendly name/description); EKU and KeySpec are certificate/key
+     * properties, not controlled by this flag. */
     hCertStore = PFXImportCertStore(&pfxBlob, wPfxPassword,
                                     PKCS12_NO_PERSIST_KEY |
                                     PKCS12_PREFER_CNG_KSP |

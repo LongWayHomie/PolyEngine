@@ -28,16 +28,18 @@
  *  WHY NOT SIMPLE XOR?
  *  ------------------------
  *  - XOR is linear: knowing 1 byte of plaintext, you recover the key.
- *  - ROL breaks bit patterns (same inputs -> different outputs).
- *  - ADD introduces carry – changing 1 bit affects neighbors.
- *  - 4 separate keys = 4x larger key space.
+ *  - ROL permutes bit positions, so the byte pattern differs from plain XOR.
+ *  - ADD introduces carry — changing 1 bit affects neighbors.
+ *  - The Compound key has ~2^28 states (8+3+8+8+1 bits), not a 4x expansion of
+ *    an 8-bit XOR key.
  *
  *  WHY GOOD FOR MUTATION?
  *  ---------------------------
  *  Each step is a separate ASM instruction in the decryptor stub.
- *  The mutation engine can replace each with an equivalent:
- *    XOR <-> NOT+AND+OR,  SUB <-> ADD complement,  ROR <-> SHR+SHL+OR
- *  This gives exponentially more unique code variants.
+ *  MutationEngine selects real encodings: XOR = xor / not+xor /
+ *  push-mov-xor-pop; SUB = sub / add complement / neg+add+neg;
+ *  ROR = ror / rol(8-N) / ror al,cl. This changes code shape without
+ *  changing the Compound transformation.
  * ==========================================================================
  */
 
@@ -55,8 +57,8 @@ extern "C" {
 /* ============================================================
  *  COMPOUND_KEY – structure holding 4 sub-keys
  *
- *  Generated randomly at each program startup,
- *  guaranteeing each "copy" has unique encryption.
+ *  Generated once per build by the Builder; uniqueness is probabilistic,
+ *  not guaranteed.
  * ============================================================ */
 typedef struct _COMPOUND_KEY {
   BYTE key1;       /* XOR sub-key (step 1) – any value 0x00-0xFF              */
@@ -71,8 +73,8 @@ typedef struct _COMPOUND_KEY {
 /* ============================================================
  *  GenerateCompoundKey() – generates random 4-part key
  *
- *  Uses __rdtsc() (CPU cycle counter) as seed for rand(),
- *  providing unpredictability without needing crypto libraries.
+ *  Uses __rdtsc() (CPU cycle counter) as the seed for the custom xorshift
+ *  PRNG, avoiding a crypto-library dependency.
  *
  *  Parameters:
  *    pKey – [out] pointer to COMPOUND_KEY structure to fill
@@ -82,8 +84,8 @@ void GenerateCompoundKey(PCOMPOUND_KEY pKey);
 /* ============================================================
  *  CompoundEncrypt() – encrypts data in-place
  *
- *  Each byte undergoes the chain: XOR key1 -> ROL rotBits -> ADD key3 -> XOR
- * key4
+ *  Each byte undergoes XOR key1 -> ROL rotBits -> ADD key3 -> XOR key4 by
+ * default; xorSwapped exchanges the first and last XOR.
  *
  *  Parameters:
  *    pData    – pointer to data to encrypt (modified in-place)

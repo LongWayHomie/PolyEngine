@@ -1,9 +1,9 @@
 /*
  * PeSigning.h - Authenticode signing of the built PE via mssign32.dll
  *
- * Uses SignerSignEx2 directly — no signtool.exe dependency, no Authenticode
- * SDK headers required. Struct definitions are duplicated locally so the
- * Builder links only against crypt32.lib (already used for CryptGenRandom).
+ * Uses SignerSignEx2 directly — no signtool.exe dependency and no mssign32
+ * import library (loaded dynamically). Builder separately links crypt32 and
+ * imagehlp; local struct definitions avoid Authenticode SDK headers.
  *
  * OPSEC: Timestamping is OPTIONAL because it sends a network request to the
  * timestamp authority, which logs the requester IP + exact build time. Pass

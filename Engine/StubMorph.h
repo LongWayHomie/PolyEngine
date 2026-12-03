@@ -23,7 +23,8 @@ extern "C" {
  *   3. Clear IMAGE_DIRECTORY_ENTRY_DEBUG if present
  *   4. In-place random-byte rewrite of POLY island pads AND their tag
  *      markers (same length) — no PLY pattern or fixed decoy content
- *      survives into the output PE
+ *      survives into the output PE when the morph succeeds
+ *   5. Zero OptionalHeader.CheckSum; Builder writes the final value later
  *
  * Never touches: PE structure integrity, entry point RVA, TLS directory
  * contents (except section name cosmetics), HellsHall body, marker tags

@@ -29,7 +29,7 @@
  *         footer keeps plaintext lengths, so Stub derives the encoded footprint
  *         and runs EntropyDecode before opening the records. Both sides call
  *         EntropyDeriveAlphabet with the same key material first — the derivation
- *         is deterministic (xorshift64 over the 128-bit seed). 24 symbols keep
+ *         folds the 128-bit seed into a 64-bit xorshift64 state. 24 symbols keep
  *         24*24 >= 256, so two symbols per byte always suffice and the 2x
  *         invariant holds without a rejection loop.
  * ==========================================================================

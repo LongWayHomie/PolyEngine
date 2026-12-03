@@ -1,5 +1,6 @@
-# Functional matrix: packs every test payload under several configurations and
-# stub variants, runs the output, and asserts the marker file it must produce.
+# Functional matrix: packs every marker payload (EXE/DLL/GUI/shellcode) under
+# several configurations and stub variants, runs the output, and asserts the
+# marker file. Probe payloads are covered by their dedicated tests.
 #
 # Usage:  pwsh -Command "& .\tests\run_matrix.ps1 -Variants 0,6,9,16" [-KeepArtifacts]
 # (PowerShell -File cannot parse a comma-separated int list; use -Command.)

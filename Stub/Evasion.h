@@ -34,7 +34,8 @@ BOOL Evasion_CheckAPIEmulation(void);
 BOOL Evasion_CheckExecControl(const char* pSemName);
 
 /* Calls Sleep(ms) and measures elapsed time via GetTickCount64.
- * Returns TRUE if < 90% of ms elapsed (sandbox fast-forwarded the sleep).
+ * Returns TRUE if less than ms - ms/10 elapsed (sandbox fast-forwarded the sleep);
+ * this is >= 90%, not exactly 90%.
  * ms: sleep duration; 0 → default 500 ms. */
 BOOL Evasion_CheckSleepForwarding(DWORD ms);
 

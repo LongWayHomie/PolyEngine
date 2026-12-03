@@ -15,7 +15,8 @@ extern "C" {
  *
  * Builder owns metadata construction and AEAD; this module only performs the
  * stub morph, writes the output PE and embeds the resource under a random
- * RT_RCDATA ID.  The Stub locates the suffix by PAYLOAD_FOOTER, not by ID.
+ * RT_RCDATA ID.  The Stub enumerates RT_RCDATA (no fixed ID) and then locates
+ * the footer inside that resource by PAYLOAD_FOOTER.
  */
 BOOL BuildInfectedPE(const char* stubPath, const char* outputPath,
                      const BYTE* resourceBuffer, SIZE_T resourceSize);

@@ -19,9 +19,9 @@ extern "C" {
  *   101  donor file unreadable
  *   102  donor is not a valid PE
  *   103  BeginUpdateResource failed on target
- *   104  EndUpdateResource failed on target
- *   105  cert append: target file I/O failed
- *   106  cert append: MapFileAndCheckSumA failed */
+ *   104  UpdateResource/EndUpdateResource failed on target
+ *   105  cert append: target I/O or allocation failed
+ *   106  checksum compute/write failed */
 int CloneMeta_Apply(const char* targetPath, const char* donorPath);
 
 #ifdef __cplusplus

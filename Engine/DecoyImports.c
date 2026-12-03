@@ -114,8 +114,8 @@ static DWORD DecoyAlignUp(DWORD v, DWORD a) { return (v + a - 1) & ~(a - 1); }
  *  name/ordinal reordering), so writing the ordinal would make every first
  *  probe miss.  link.exe writes neither: it copies whatever hint its SDK
  *  import library carried at lib-build time, which drifts by a few slots from
- *  the live table.  Writing 0 for every entry, as we did before, is the one
- *  value no linker produces.
+ *  the live table.  A zero hint is only a fallback for unresolved exports
+ *  (and for a failed kernel32 lookup); it is not the normal profile.
  * -------------------------------------------------------------------------- */
 
 typedef struct {

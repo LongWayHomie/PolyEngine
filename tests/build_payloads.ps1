@@ -1,5 +1,6 @@
 # Builds the test payloads (EXE / DLL / GUI EXE / shellcode) used by run_matrix.ps1.
-# Requires VS2022 (vcvars64.bat) and MASM (ml64) for the shellcode.
+# Requires VS2022 Community at the default install path; MASM/ml64 is needed
+# only when shellcode_marker.asm is present.
 
 $ErrorActionPreference = 'Stop'
 $out = Join-Path $PSScriptRoot 'bin'
@@ -36,7 +37,8 @@ exit /b 0
 cmd /c "`"$bat`""
 if ($LASTEXITCODE -ne 0) { throw "payload build failed (exit $LASTEXITCODE)" }
 
-# Shellcode: assembled with ml64 and linked with /NOENTRY into a flat .bin.
+# Shellcode: assembled with ml64, linked as /DLL /NOENTRY, then .text extracted
+# with dumpbin /rawdata:1 into shellcode.bin.
 $scAsm = Join-Path $PSScriptRoot 'payloads\shellcode_marker.asm'
 if (Test-Path $scAsm) {
     $scBat = Join-Path $env:TEMP 'polyengine_build_shellcode.cmd'

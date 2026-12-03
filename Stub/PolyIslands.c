@@ -13,9 +13,9 @@
  *
  * Islands 0..2 and the decoy (id 3) share one tag family: at pack time
  * StubMorph fills every pad with random bytes AND overwrites both tag
- * markers — no PLY byte pattern survives into the output PE.  Runtime
- * never reads tag values (PolyIslands_Touch XORs arbitrary content), so
- * the tags are pure pack-time scaffolding.
+ * markers — no PLY byte pattern survives into the output PE when StubMorph
+ * succeeds. Runtime does not interpret tag values, but PolyIslands_Touch reads
+ * tag bytes as XOR sinks; the tags remain pure pack-time scaffolding.
  */
 
 #ifndef POLY_VARIANT

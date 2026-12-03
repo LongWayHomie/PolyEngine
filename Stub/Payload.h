@@ -12,6 +12,7 @@ extern "C" {
  *
  *  Resource layout:
  *    entropy_encoded(control_record || payload_record) || PAYLOAD_FOOTER
+ *    (+ optional UpdateResource padding up to 128 bytes after the footer)
  *
  *  GetPayloadFromResource():
  *    - locates the v2 footer in the RT_RCDATA entry;

@@ -1,5 +1,6 @@
 // main.cpp — Win32 window + OpenGL 3.3 context + Dear ImGui (win32/opengl3 backends).
-// Zero external dependencies: user32, gdi32, opengl32 only.
+// No third-party dependencies; Windows system libs only: user32, gdi32,
+// opengl32, comdlg32, shell32, ole32, bcrypt, wintrust, crypt32, shlwapi.
 #include "app.h"
 #include "screens.h"
 #include "theme.h"
@@ -27,7 +28,8 @@ HDC g_hdc = nullptr;
 HWND g_hwnd = nullptr;
 bool g_running = true;
 
-// Pixel format descriptor — OpenGL 3.3 core (forward compatible).
+// Framebuffer pixel format (RGBA8, depth 24, stencil 8, double-buffered).
+// OpenGL 3.3 core + forward-compatible is requested later in initOpenGL().
 PIXELFORMATDESCRIPTOR g_pfd = [] {
     PIXELFORMATDESCRIPTOR pfd{};
     pfd.nSize = sizeof(PIXELFORMATDESCRIPTOR);
@@ -59,8 +61,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
             if (count > 0 && DragQueryFileW(drop, 0, buf, 2048) > 0) {
                 POINT pt;
-                DragQueryPoint(drop, &pt);             // screen coords
-                ScreenToClient(hwnd, &pt);             // -> client coords (ImGui space)
+                DragQueryPoint(drop, &pt);             // already client coords
                 peg::onOsFileDrop(buf, pt.x, pt.y);
             }
             DragFinish(drop);

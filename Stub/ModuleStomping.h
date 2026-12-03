@@ -29,8 +29,9 @@ extern "C" {
 
 /*
  * Allocate memory via Module Stomping.
- * Loads the three DLLs identified by dll_indices (indices into the XOR-encoded
- * DLL table) and overwrites dwRequired bytes at the site chosen by
+ * Iterates up to three DLLs identified by dll_indices (indices into the
+ * XOR-encoded DLL table), stopping at the first usable host, and overwrites
+ * dwRequired bytes at the site chosen by
  * FindStompSite(): the
  * largest non-chained RUNTIME_FUNCTION in the host's .pdata that fits, i.e. a
  * single function body — not a whole section.  Fallback: first executable
@@ -45,7 +46,7 @@ extern "C" {
  *  pOriginalBytesSz  — [out] size of ppOriginalBytes (== dwRequired on success)
  *
  * After the payload is done, the caller should:
- *   1. memcpy(*ppOriginalBytes, execBuf, *pOriginalBytesSz)  — write originals back
+ *   1. memcpy(execBuf, *ppOriginalBytes, *pOriginalBytesSz)  — write originals back
  *   2. NtProtect(execBuf, PAGE_EXECUTE_READ)                 — restore execute bit
  *   3. NtFreeVirtualMemory(*ppOriginalBytes, ...)             - release save buffer
  * This prevents DEP violations when other DLLs call into the stomped region,
@@ -64,11 +65,12 @@ PVOID ModuleStomp_Alloc(SIZE_T dwRequired, const BYTE dll_indices[3],
  *
  * Maps a fresh, disk-backed copy of a pool DLL into the process WITHOUT going
  * through LoadLibraryW, so it never appears in PEB LDR.  VirtualQuery shows the
- * DLL file as the backing object (Type = MEM_IMAGE), which is indistinguishable
- * from a legitimately mapped image to memory forensics tools.
+ * DLL file as the backing object (Type = MEM_IMAGE). It is not anonymous in
+ * VAD terms, but it is absent from PEB LDR, so a VAD-to-LDR comparison exposes it.
  *
  * The write target is located by FindStompSite() (largest non-chained .pdata
- * function that fits dwRequired) and made PAGE_READWRITE via NtProtect before
+ * function that fits dwRequired, else the first executable section at offset 0)
+ * and made PAGE_READWRITE via NtProtect before
  * returning, using the same copy-on-write mechanism as stomping.
  * Original bytes are saved identically so Stub.cpp can use the same restore path.
  *
@@ -94,7 +96,7 @@ PVOID ModuleOverload_Alloc(SIZE_T dwRequired, const BYTE dll_indices[3],
  * Map a pool DLL image with NtCreateSection(SEC_IMAGE) and make the first
  * dwImageSize bytes writable, so the caller can copy the payload image into
  * the view. The payload then runs from MEM_IMAGE backed by a system DLL
- * instead of a private RX allocation. Tries the three preset indices first,
+ * instead of a private allocation. Tries the three preset indices first,
  * then the whole pool. Returns the view base, or NULL when no host fits.
  * The mapping is NOT in PEB LDR (DllMain is not called).
  */

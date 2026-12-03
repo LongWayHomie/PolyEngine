@@ -69,8 +69,9 @@ BOOL CompressPayload(const BYTE* inBuffer, ULONG inSize, BYTE** outBuffer, ULONG
 
     /* Output buffer may be slightly larger due to LZNT1 overhead in worst-case compression (e.g., padding)
        but in 99% of cases it will be much smaller. We assume worst-case scenario. */
-    //ULONG maxOutSpace = inSize + 1024; 
-    ULONG maxOutSpace = inSize + (inSize / 8) + 8192; //bugfix for potential overflow
+    // Worst-case LZNT1 output reserve. Note: this is still ULONG arithmetic;
+    // the Builder's practical input sizes stay far below the overflow point.
+    ULONG maxOutSpace = inSize + (inSize / 8) + 8192;
     *outBuffer = (BYTE*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, maxOutSpace);
     if (!*outBuffer) {
         HeapFree(GetProcessHeap(), 0, workspace);

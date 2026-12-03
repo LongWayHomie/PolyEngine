@@ -10,7 +10,8 @@
  *   - NT API   (ntdll.dll) – low level, less documented
  *
  *  Nt* functions are "real" system functions – they perform syscalle. We use them directly (instead of WinAPI) because:
- *   1. They give more control (e.g. NtCreateSection allows creating shared memory sections between processes – there is no equivalent in WinAPI).
+ *   1. They give more control over native objects (e.g. NtCreateSection exposes
+ *      SEC_IMAGE/anonymous section flags beyond the Win32 CreateFileMapping surface).
  *   2. Lower chance of hooking by security software, because most hooks are placed on Win32 API.
  *
  *  This file declares:
@@ -182,11 +183,12 @@ extern pfnNtCreateThreadEx pNtCreateThreadEx;
 /* ============================================================
  *  InitNtApi() – initializes NT API function pointers
  *
- *  Loads ntdll.dll (always loaded in every process)
- *  and resolves addresses of all needed Nt* functions.
+ *  Gets the already-loaded ntdll.dll and resolves the Builder-side subset of
+ *  Nt* pointers declared below (not every pointer); the Stub binds the rest
+ *  through static wrappers in StubNtApi.c.
  *
- *  Returns: TRUE  – all functions found
- *          FALSE – one or more functions not found
+ *  Returns: TRUE  — resolution pass completed
+ *          FALSE — module/export lookup setup failed
  * ============================================================ */
 BOOL InitNtApi(void);
 

@@ -5,7 +5,7 @@
 # Usage:
 #   pwsh -File tests\stub_text_hashes.ps1                                # x64\Release\stub_v*.bin
 #   pwsh -File tests\stub_text_hashes.ps1 -Path <dir> -Filter '*.exe'    # packed outputs
-#   pwsh -File tests\stub_text_hashes.ps1 -Path <dir>                    # any PE
+#   pwsh -File tests\stub_text_hashes.ps1 -Path <dir> -Filter '*.exe'    # any PE output
 
 param(
     [string]$Path,

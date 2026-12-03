@@ -1,5 +1,5 @@
 #pragma once
-// loc.h — UI string tables (English primary, Polish secondary) — port of Loc/Strings.
+// loc.h — English-only UI string table (legacy language selector is a no-op).
 #include <string>
 #include <map>
 

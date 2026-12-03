@@ -15,17 +15,17 @@ DWORD g_EtwFailStep = 0;
 /* ============================================================
  *  Opsec_PatchEtw
  *
- *  Patches EtwEventWrite in the process ntdll to a 3-byte no-op:
+ *  Patches six EtwEventWrite* exports in process ntdll to a 3-byte no-op:
+ *    EtwEventWrite, EtwEventWriteEx, EtwEventWriteFull, EtwEventWriteString,
+ *    EtwEventWriteTransfer, EtwEventWriteNoRegistration.
  *    33 C0    xor eax, eax    (return STATUS_SUCCESS / 0)
  *    C3       ret
  *
  *  Why ETW matters:
  *    HellsHall indirect syscalls bypass user-mode API hooks placed by
- *    EDRs in ntdll stubs.  ETW is a completely separate telemetry channel:
- *    EtwEventWrite() sends events to kernel-registered providers
- *    (Microsoft-Windows-Kernel-Process, Threat-Intelligence, etc.) that EDRs
- *    subscribe to independently of any hook.  Patching it cuts off that
- *    channel for the lifetime of the process.
+ *    EDRs in ntdll stubs. ETW is a separate telemetry channel. This patch
+ *    blocks the EtwEventWrite family, but not direct NtTraceEvent calls or
+ *    kernel-side telemetry (Kernel-Process, ETW-TI).
  *
  *  Implementation notes:
  *    - GetModuleHandleH(g_Hash_ntdll) resolves the process ntdll, which is
@@ -137,10 +137,11 @@ BOOL Opsec_PatchEtw(void)
  *         documented "bad input" error.  Callers treat it as "not scanned",
  *         not as "malicious", so no alert path fires.
  *
- *  DLACZEGO: amsi.dll is mapped into the process by AV/Defender before our
- *         EntryPoint runs.  If it is NOT mapped (no AV), loading it ourselves
- *         would create a fresh, timestamped IOC in the PEB LDR list — hence
- *         the strict "patch only if already present" rule.
+ *  DLACZEGO: amsi.dll is present only when the host already initialized AMSI
+ *         (PowerShell, .NET, VBScript, etc.); Defender does not inject it into
+ *         every process. If it is not mapped, loading it ourselves would create
+ *         a fresh, timestamped IOC in the PEB LDR list — hence the strict
+ *         "patch only if already present" rule.
  *
  *  JAK:   Same HellsHall NtProtect RX → RW → RX pattern as Opsec_PatchEtw —
  *         no direct call into the (possibly hooked) ntdll export stub.
@@ -196,7 +197,7 @@ BOOL Opsec_PatchAmsi(void)
 
 /* Persistent backing for the LDR names. The loader's own UNICODE_STRING
  * buffers are usually large enough, but a spoofed name can outgrow them;
- * pointing at .data keeps the names valid for the process lifetime. */
+ * pointing at static storage (.bss) keeps the names valid for the process lifetime. */
 static WCHAR s_spoofFullPath[80];
 static WCHAR s_spoofBaseName[64];
 
@@ -221,9 +222,9 @@ static void SpoofUnicodeString(PUNICODE_STRING pDst, const WCHAR* src,
 /* ============================================================
  *  Opsec_SpoofPeb
  *
- *  Modifies PEB->ProcessParameters->ImagePathName and the main
- *  module's LDR names so tools that enumerate modules (not just
- *  the process parameters) also see the fake path.
+ *  Modifies PEB->ProcessParameters->ImagePathName and CommandLine, the main
+ *  module's LDR names, and clears BeingDebugged/NtGlobalFlag and the process
+ *  heap Flags/ForceFlags so module and anti-debug views see the fake path.
  * ============================================================ */
 void Opsec_SpoofPeb(const wchar_t* fakePath) {
 #if defined(_M_X64)

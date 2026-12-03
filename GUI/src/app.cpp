@@ -60,7 +60,7 @@ AppState::AppState()
     settings = AppSettings::load(exeDir);
     Loc::instance().setLanguage(settings.language);
 
-    // Reconstruct stores with the real base dir (default ctor used exe dir already).
+    // Member-init ran before settings load; reconstruct stores with exeDir below.
     profileStore = ProfileStore(exeDir);
     historyStore = BuildHistoryStore(exeDir);
 
@@ -330,9 +330,9 @@ void AppState::pump() {
 }
 
 void AppState::reportPostBuild(const BuildResult& result) {
-    auto info = inspectOutput(utf8ToWide(result.outputFullPath));
-    if (info.filePath.empty() && info.sha256Hex.empty() && info.sizeBytes == 0)
+    if (!fileExists(utf8ToWide(result.outputFullPath)))
         return; // output vanished between build and inspect
+    auto info = inspectOutput(utf8ToWide(result.outputFullPath));
 
     auto& loc = Loc::instance();
     std::string sig = info.signatureState == SignatureState::SignedUnverified && !info.signatureIssuer.empty()

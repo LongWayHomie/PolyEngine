@@ -1,6 +1,7 @@
 ; ==========================================================================
 ;  HellsHall.asm – Indirect syscall dispatcher with per-call randomized
-;  SilentMoonwalk call-stack spoofing.
+;  Synthetic-frame stack spoofing: gadget chain + RtlUserThreadStart root.
+;  This is not SilentMoonwalk's RtlVirtualUnwind/CONTEXT/NtContinue technique.
 ;
 ;  POLY_SEED (0..19) is passed by Stub.vcxproj. It selects semantically
 ;  equivalent instruction shapes so the dispatcher bytes differ per binary;

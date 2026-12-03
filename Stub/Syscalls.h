@@ -16,8 +16,9 @@ extern "C" {
 /*
  * Initialize the Syscall environment.
  * Parses process ntdll's Export Directory, sorts Zw* RVAs to derive SSNs
- * (FreshyCalls), and locates a `syscall; ret` site in ntdll's .text for use
- * as the indirect-syscall trampoline.
+ * (FreshyCalls), records a per-stub `syscall; ret` site for every intact Zw*
+ * stub, and keeps one shared clean site as the fallback for stubs without an
+ * intact tail.
  */
 BOOL Syscalls_Init(void);
 

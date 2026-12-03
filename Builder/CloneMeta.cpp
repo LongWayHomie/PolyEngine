@@ -165,7 +165,8 @@ static int CloneMeta_CopyResources(const char* targetPath, const char* donorPath
         }
     }
 
-    /* ---- RT_GROUP_ICON + RT_ICON: pick lowest-ID group, copy its icons ----
+    /* ---- RT_GROUP_ICON + RT_ICON: pick lowest integer-ID group, or first
+     *      string-named group if none has an integer ID; copy its icons ----
      *
      * FindResourceA uses LANG_NEUTRAL which, for LOAD_LIBRARY_AS_DATAFILE modules,
      * fails with ERROR_RESOURCE_NAME_NOT_FOUND (1813) even when the name exists —

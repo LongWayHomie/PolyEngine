@@ -82,8 +82,8 @@ static PVOID MapKnownDll(const BYTE* enc, int len, BYTE xorKey) {
  *
  * Identity guards matter for --unhook-all: a module can share a base name with
  * a KnownDlls entry but be a different build (app-local copy, servicing skew).
- * The clean view and the hooked image must agree on timestamp, SizeOfImage and
- * section layout before any bytes are copied; the copy length is clamped to the
+ * The clean view and the hooked image must agree on timestamp, SizeOfImage,
+ * NumberOfSections and the .text VirtualAddress before any bytes are copied; the copy length is clamped to the
  * smaller .text size. The main image is never a target. */
 static DWORD UnhookModule(PVOID hookedBase, PVOID cleanBase) {
     if (!hookedBase || !cleanBase) return 0;

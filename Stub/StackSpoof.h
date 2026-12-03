@@ -15,8 +15,9 @@ void  StackSpoof_Cleanup(void);
 /* 0=ok, 1=ntdll base, 2=AddRsp gadget, 3=JmpRbx gadget, 4=RtlUserThreadStart */
 extern DWORD g_SpoofInitFailStep;
 
-/* Pre-built synthetic stack configs and valid count.  HellsHall.asm
- * selects one at random (rdtsc % count) per syscall invocation. */
+/* Pre-built synthetic stack configs and valid count. StackSpoof_CopyRandomConfig
+ * selects one via rdtsc (multiply-shift or modulo depending on POLY_SEED) per
+ * syscall invocation. */
 typedef struct {
     ULONG64 stack[32];      /* full synthetic stack layout (256 bytes) */
 } SPOOF_STACK_CONFIG;

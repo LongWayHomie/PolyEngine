@@ -452,8 +452,9 @@ TEST_SUITE(LocEnglishOnly) {
     Loc::instance().setLanguage("pl"); // shim — stays English
     CHECK_EQ(Loc::instance().language(), std::string("en"));
     CHECK_EQ(Loc::instance()["Nav.Build"], std::string("Build"));
-    // unknown key falls back to the key itself
+    // every unknown key falls back to its own text
     CHECK_EQ(Loc::instance()["No.Such.Key"], std::string("No.Such.Key"));
+    CHECK_EQ(Loc::instance()["Another.Missing.Key"], std::string("Another.Missing.Key"));
 }
 
 TEST_SUITE(LocFormat) {

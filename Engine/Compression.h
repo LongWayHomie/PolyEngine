@@ -23,7 +23,9 @@ BOOL InitCompressionApi();
 /* Returns TRUE if compression succeeded. outSize returns the size after compression. */
 BOOL CompressPayload(const BYTE* inBuffer, ULONG inSize, BYTE** outBuffer, ULONG* outSize);
 
-/* Returns TRUE if decompression succeeded. outSize returns the size after decompression. */
+/* Returns TRUE if decompression succeeded. outExpectedSize is an input
+ * parameter: the expected decompressed size. The function does not return the
+ * actual decompressed size through an out-parameter. */
 BOOL DecompressPayload(const BYTE* inBuffer, ULONG inSize, BYTE** outBuffer, ULONG outExpectedSize);
 
 #ifdef __cplusplus

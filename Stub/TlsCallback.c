@@ -89,8 +89,8 @@ volatile DWORD g_TlsDebugDetected = 0;
  *  TlsCallback_AntiDebug
  *
  *  Runs on DLL_PROCESS_ATTACH only (i.e., once, at process startup).
- *  Thread attach/detach events are ignored — they fire for every Meterpreter
- *  channel thread and would add unnecessary overhead.
+ *  Thread attach/detach events are ignored — they fire for every thread created
+ *  by the payload/host and would add unnecessary overhead.
  *
  *  Checks performed:
  *
@@ -111,7 +111,7 @@ volatile DWORD g_TlsDebugDetected = 0;
  *        x64: NtGlobalFlag at PEB + 0x0BC
  *        x86: NtGlobalFlag at PEB + 0x068
  *
- *  [3] ProcessHeap->Flags   != 2   (HEAP_GROWABLE only in a clean process)
+ *  [3] ProcessHeap->Flags has bits outside 0x2 (HEAP_GROWABLE)
  *  [4] ProcessHeap->ForceFlags != 0
  *      ntdll adds instrumentation bits to the default process heap when
  *      heap debug flags are active.  A clean process always has Flags == 2

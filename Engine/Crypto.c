@@ -3,8 +3,9 @@
  *  Crypto.c – Compound Byte Cipher – implementation
  * ==========================================================================
  *
- *  Implements encryption and decryption of data using a chain
- *  of 4 operations on each byte. Detailed algorithm description -> Crypto.h.
+ *  Implements the Builder-side CompoundEncrypt half using a chain of four
+ *  operations on each byte. Decryption is emitted into the generated ASM
+ *  decryptor by MutationEngine. Algorithm description -> Crypto.h.
  * ==========================================================================
  */
 
@@ -65,17 +66,18 @@ void GenerateCompoundKey(PCOMPOUND_KEY pKey) {
   pKey->rotBits    = (BYTE)(1 + (custom_rand() % 7));  /* 1-7 (0 = no rotation, 8 = full rotation = NOP) */
   pKey->key3       = (BYTE)(custom_rand() & 0xFF);      /* any value 0-255                             */
   pKey->key4       = (BYTE)(custom_rand() & 0xFF);      /* any value 0-255                             */
-  pKey->xorSwapped = (custom_rand() & 1) ? TRUE : FALSE; /* random outer-XOR order per build           */
+  pKey->xorSwapped = (custom_rand() & 1) ? TRUE : FALSE; /* random first/last XOR order inside Compound */
 }
 
 /* ============================================================
  *  CompoundEncrypt() – chain encryption
  *
- *  For each byte:
- *    1. XOR with key1     – mixes bits with the key
- *    2. ROL by rotBits  – shifts the bit pattern
- *    3. ADD key3       – adds value (mod 256, with carry)
- *    4. XOR with key4     – second XOR with another key
+ *  For each byte, default order:
+ *    1. XOR with key1     — mixes bits with the key
+ *    2. ROL by rotBits  — shifts the bit pattern
+ *    3. ADD key3       — adds value (mod 256, with carry)
+ *    4. XOR with key4     — second XOR with another key
+ *  With xorSwapped, the two XORs exchange places (key4 first, key1 last).
  * ============================================================ */
 void CompoundEncrypt(PBYTE pData, SIZE_T dataLen, const COMPOUND_KEY *pKey) {
   for (SIZE_T i = 0; i < dataLen; i++) {

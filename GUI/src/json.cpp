@@ -48,7 +48,8 @@ struct Parser {
                     case 'r': out += '\r'; break;
                     case 't': out += '\t'; break;
                     case 'u': {
-                        // \uXXXX — handle BMP only; surrogate pairs decoded.
+                        // \uXXXX: BMP direct; valid surrogate pairs decoded to
+                        // supplementary code points; lone surrogates passed through.
                         if (i + 6 <= s.size()) {
                             auto hex = [&](size_t at) -> int {
                                 char h = s[at];

@@ -55,7 +55,7 @@ static DWORD Morph_U32(void) {
 
 static void Morph_FillRandom(BYTE* p, DWORD len) {
     if (Morph_Rand(p, len)) return;
-    /* CNG fallback: LCG stream — only used when CryptGenRandom is unavailable */
+    /* LCG fallback (not CNG) — used only when CryptGenRandom is unavailable */
     DWORD x = GetTickCount() ^ 0x9E3779B9u;
     for (DWORD i = 0; i < len; i++) {
         x = x * 1664525u + 1013904223u;

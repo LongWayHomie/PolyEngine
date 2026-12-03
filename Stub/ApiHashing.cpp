@@ -12,7 +12,7 @@
  *  String hashing using Djb2 algorithm
  * ========================================================================= */
 
- // Generate a random key at compile time which is used as the initial hash
+ // Deterministic compile-time seed derived from __TIME__; it is not random.
 constexpr int RandomCompileTimeSeed(void)
 {
     return '0' * -40271 +
@@ -24,8 +24,9 @@ constexpr int RandomCompileTimeSeed(void)
         __TIME__[0] * 36000;
 };
 
-// per-build hash seed derived from __TIME__ — different binary each compile
-// range [1,254]: zero seed breaks DJB2 for single-char strings
+// Compile-time seed from __TIME__ (1-second resolution): identical for builds
+// in the same second or when this TU is not recompiled. Range [1,254]: a zero
+// seed would collide with the empty/NULL hash, not break single-char hashing.
 constexpr auto DJB2_SEED = (RandomCompileTimeSeed() % 0xFE) + 1;
 
 extern "C" constexpr DWORD HashStringDjb2A(const char* String) {
@@ -342,8 +343,8 @@ CTIME_HASHA(GetSystemMetrics)          // GetSystemMetrics_Rotr32A
 CTIME_HASHA(RegOpenKeyExA)             // RegOpenKeyExA_Rotr32A
 CTIME_HASHA(RegQueryInfoKeyA)          // RegQueryInfoKeyA_Rotr32A
 CTIME_HASHA(RegCloseKey)               // RegCloseKey_Rotr32A
-CTIME_HASHA(LoadLibraryW)
-CTIME_HASHA(GetProcAddress)              // LoadLibraryW_Rotr32A
+CTIME_HASHA(LoadLibraryW)                 // LoadLibraryW_Rotr32A
+CTIME_HASHA(GetProcAddress)               // GetProcAddress_Rotr32A
 CTIME_HASHA(CreateFileW)               // CreateFileW_Rotr32A
 CTIME_HASHA(GetSystemDirectoryW)       // GetSystemDirectoryW_Rotr32A
 CTIME_HASHA(RtlUserThreadStart)        // RtlUserThreadStart_Rotr32A

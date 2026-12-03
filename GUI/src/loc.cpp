@@ -3,7 +3,7 @@
 
 namespace peg {
 
-// Full EN/PL tables — ported verbatim from Strings.cs.
+// English-only string table; language selection is a compatibility shim.
 static const std::map<std::string, std::string> kEn = {
     {"App.Title", "PolyEngine GUI"},
     {"Nav.Build", "Build"},
@@ -53,7 +53,7 @@ static const std::map<std::string, std::string> kEn = {
     {"Build.CommandPreview", "Command preview"},
     {"Build.ValidationHeader", "Validation"},
     {"Build.Log", "Build log"},
-    {"Build.Progress", "Phase {0} / 12"},
+    {"Build.Progress", "Phase %.0f / 12"},
     {"Build.Building", "Build in progress\u2026"},
     {"Build.Succeeded", "Build finished successfully in {0} s"},
     {"Build.Failed", "Build failed (exit code {0})"},
@@ -77,7 +77,7 @@ static const std::map<std::string, std::string> kEn = {
     {"Token.etw", "ETW patch (EtwEventWrite \u2192 STATUS_SUCCESS)"},
     {"Token.amsi", "AMSI patch (AmsiScanBuffer \u2192 E_INVALIDARG)"},
     {"Token.blockdlls", "Block non-Microsoft-signed DLL loads"},
-    {"Token.spoofing", "Call-stack spoofing (SilentMoonwalk RSP pivot)"},
+    {"Token.spoofing", "Call-stack spoofing (synthetic-frame RSP pivot)"},
     {"Token.peb", "PEB path/cmdline spoof"},
     {"Token.tls", "TLS anti-debug callback"},
     {"Token.hammer", "API-hammer timing delay"},
@@ -124,7 +124,7 @@ static const std::map<std::string, std::string> kEn = {
     {"Profiles.Deleted", "Profile '{0}' deleted."},
     {"Profiles.Empty", "No profiles yet. Factory presets are always available."},
     {"History.Heading", "Build history"},
-    {"History.Subtitle", "Past builds with full command lines and output hashes."},
+    {"History.Subtitle", "Past builds with command lines (PFX password masked) and output hashes."},
     {"History.Refresh", "Refresh"},
     {"History.Flush", "Flush Logs"},
     {"History.Empty", "No builds recorded yet."},
@@ -173,8 +173,11 @@ const std::string& Loc::operator[](const std::string& key) const {
     if (it != table_->end()) return it->second;
     auto fallback = kEn.find(key);
     if (fallback != kEn.end()) return fallback->second;
-    static const std::string kMissing = key;
-    return kMissing;
+    static std::map<std::string, std::string> missing;
+    auto itMissing = missing.find(key);
+    if (itMissing == missing.end())
+        itMissing = missing.emplace(key, key).first;
+    return itMissing->second;
 }
 
 std::string Loc::format(const std::string& key, const std::string& arg0) const {

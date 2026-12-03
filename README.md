@@ -39,7 +39,7 @@ Loader:
   --unhook-all               --unhook plus every other KnownDlls-backed module
                              (.rdata/EAT hooks and HW breakpoints still remain) [opt-in]
   --payload-stomp            Run the PE payload from a pool DLL image (MEM_IMAGE)
-                             instead of a private RX allocation [opt-in]
+                             instead of a private allocation [opt-in]
   --blockdlls                Enable ProcessSignaturePolicy MicrosoftSignedOnly
                              (blocks unsigned DLL loads; detectable) [opt-in]
   --show-console             Show the CUI payload's console window and rebind
@@ -61,7 +61,7 @@ Evasion  (checks ON by default; blockdlls is opt-in):
   --exec-ctrl-name <name>    Semaphore name for exec-ctrl check  [default: wuauctl]
                              (max 31 chars)
   --sleep-fwd-ms <ms>        Sleep duration for sleep-fwd check  [default: 500]
-                             Detection threshold: 90% of <ms> elapsed
+                             Detection threshold: < ms - ms/10 elapsed
   --uptime-min <minutes>     Uptime threshold for uptime check  [default: 2]
   --hammer-s <seconds>       API-hammer delay duration  [default: 3]
   --disable <token,token...>  Disable one or more features (comma-separated, repeatable)
@@ -74,7 +74,7 @@ Evasion  (checks ON by default; blockdlls is opt-in):
                 skips it: the write is a behavioural signature that buys nothing.
     blockdlls   Keep blockdlls off (default; enable with --blockdlls). The policy
                 blocks non-MS-signed DLL loads process-wide.
-    spoofing    Call-stack spoofing (SilentMoonwalk RSP pivot)
+    spoofing    Call-stack spoofing (synthetic-frame RSP pivot)
     peb         PEB path/cmdline spoof
     tls         TLS anti-debug callback. Runtime flag only - the callback records
                 detection, EntryPoint kills the process; nothing is patched
@@ -494,7 +494,7 @@ Each `stub_v*.bin` is a PE with linker entry `EntryPoint` only (no CRT). Variant
 
 MASM: `Stub.vcxproj` → `HellsHall.asm`; Builder → `Engine/DecryptorStub.asm`. No CMake, no Makefile.
 
-The solution also builds **PolyEngine.GUI** (native Win32 + OpenGL3 + Dear ImGui, vendored in-tree) and its test runner. Both land in `x64/Release/` next to `Builder.exe` and `stub_v*.bin` — the GUI resolves Builder/stub paths from its own directory, so it works straight after the build with zero configuration. Run `x64/Release/PolyEngine.GUI.exe`; run `x64/Release/PolyEngine.GUI.Tests.exe` to execute the unit tests (39 tests / 86 assertions, no external framework). GUI projects are x64-only and are skipped in Release|x86 solution builds.
+The solution also builds **PolyEngine.GUI** (native Win32 + OpenGL3 + Dear ImGui, vendored in-tree) and its test runner. Both land in `x64/Release/` next to `Builder.exe` and `stub_v*.bin` — the GUI resolves Builder/stub paths from its own directory, so it works straight after the build with zero configuration. Run `x64/Release/PolyEngine.GUI.exe`; run `x64/Release/PolyEngine.GUI.Tests.exe` to execute the unit tests (39 tests / 87 assertions, no external framework). GUI projects are x64-only and are skipped in Release|x86 solution builds.
 
 **Functional tests:** `tests/run_all.ps1` runs the whole suite in order. Individually: `tests/build_payloads.ps1` once (also compiles `aead_vectors.exe`), then `tests/run_matrix.ps1` (EXE/GUI/DLL/shellcode; default `-Variants 0,6,9,16` covers every `POLY_SEED` axis), `tests/verify_stub_variants.ps1` (every stub, `--overload`) and `tests/stub_text_hashes.ps1` (distinct `.text` hashes). Feature-specific: `tests/payload_stomp_test.ps1` (MEM_PRIVATE → MEM_IMAGE), `tests/peb_spoof_test.ps1` (LDR names) and `tests/blockdlls_test.ps1` (MicrosoftSignedOnly bit), `tests/format_tamper_test.ps1` (fresh v2 accepted; modified nonce/payload rejected) and `tests/bin/aead_vectors.exe` (RFC 8439 vectors and tamper checks). Do not run matrix/verify concurrently — they share the payloads' fixed `%TEMP%\polyengine_tests` marker directory.
 
@@ -528,7 +528,7 @@ Builder.exe
   ├── BuildInfectedPE:
   │     ├── StubMorph_Apply → timestamp, section profile, linker version, Rich synth/strip, island/tag randomize
   │     ├── write stub → output PE
-  │     └── UpdateResource(RT_RCDATA, random id) → [encoded control+payload records | PAYLOAD_FOOTER]
+  │     └── UpdateResource(RT_RCDATA, random id) → [encoded control+payload records | PAYLOAD_FOOTER | optional padding]
   ├── manifest (always: asInvoker or requireAdministrator with --uac)
   ├── (optional) clone-meta
   ├── DecoyImports (Phase 11.5) — synthetic .idata, benign kernel32 imports
@@ -620,9 +620,9 @@ This restores normal `ntdll.dll`/`kernel32.dll`/`kernelbase.dll` semantics for a
 </details>
 
 <details>
-<summary><b>Call Stack Spoofing — SilentMoonwalk RSP Pivot</b></summary>
+<summary><b>Call Stack Spoofing — Synthetic-Frame RSP Pivot</b></summary>
 
-EDRs monitor the thread call stack at the moment a syscall fires to verify the caller chain looks legitimate. PolyEngine defeats this with a **SilentMoonwalk-style RSP pivot** — no hardware breakpoints, no VEH handler, no exceptions:
+EDRs monitor the thread call stack at the moment a syscall fires to verify the caller chain looks legitimate. PolyEngine uses a **synthetic-frame RSP pivot** — no hardware breakpoints, no VEH handler, no exceptions:
 
 1. `StackSpoof_Init()` scans ntdll's `.text` (and any other `IMAGE_SCN_MEM_EXECUTE` section) for two gadgets:
    - **Gadget 1** — `add rsp, imm8; ret` (`48 83 C4 XX C3`) inside a function whose `UNWIND_INFO` advertises a matching `imm8` alloc delta. Constrained to `imm8 < 0x20` so the chain doesn't collide with forwarded stack args.
@@ -658,7 +658,7 @@ Instead of `VirtualAlloc(RWX)`, the polymorphic decryptor executes inside the `.
 
 **Result in both cases:** memory region is `MEM_IMAGE` backed by the DLL's file on disk — memory scanners see a legitimate image mapping, not an anonymous `VirtualAlloc` region.
 
-**Payload image backing - `--payload-stomp` (opt-in):** instead of a private `NtAllocateVirtualMemory` RX image, map a pool DLL with `NtCreateSection(SEC_IMAGE)`, zero the header region (SizeOfHeaders) and every section's `.bss` tail, copy the payload into it and run from `MEM_IMAGE` backed by a System32 DLL. `VirtualQuery` on the payload base then reports `MEM_IMAGE` instead of `MEM_PRIVATE`, removing the private-RX heuristic. If no host is large enough the loader falls back to the private allocation and records `OPSEC_DIAG_PAYLOAD_STOMP_FALLBACK`.
+**Payload image backing - `--payload-stomp` (opt-in):** instead of a private `NtAllocateVirtualMemory` mapping, map a pool DLL with `NtCreateSection(SEC_IMAGE)`, zero the header region (SizeOfHeaders) and every section's `.bss` tail, copy the payload into it and run from `MEM_IMAGE` backed by a System32 DLL. `VirtualQuery` on the payload base then reports `MEM_IMAGE` instead of `MEM_PRIVATE`, removing the private-RX heuristic. If no host is large enough the loader falls back to the private allocation and records `OPSEC_DIAG_PAYLOAD_STOMP_FALLBACK`.
 
 </details>
 
@@ -807,7 +807,7 @@ The spoof filename is set via `--spoof-name`. If omitted, Builder picks randomly
 | `debugger` | `PEB.BeingDebugged`, `PEB.NtGlobalFlag`, `ProcessHeap.ForceFlags`, `NtQueryInformationProcess(ProcessDebugPort)` | Win32 debugger attached |
 | `api-emu` | `RtlComputeCrc32(seed, NULL, 0)` — must equal seed | API emulation that returns wrong results |
 | `exec-ctrl` | Named semaphore (`wuauctl` by default, configurable) — `ERROR_ALREADY_EXISTS` | Second execution of the sample |
-| `sleep-fwd` | `Sleep(ms)` + `GetTickCount64` delta, threshold = 90% of `ms` | Sandbox that fast-forwards `Sleep` calls |
+| `sleep-fwd` | `Sleep(ms)` + `GetTickCount64` delta, threshold = `ms - ms/10` (at least 90%; 100% for ms < 10) | Sandbox that fast-forwards `Sleep` calls |
 
 **Soft checks** — 2 or more positives required to exit (reduces false positives):
 

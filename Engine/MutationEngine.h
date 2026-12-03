@@ -19,21 +19,17 @@
  *
  *  MUTATION TECHNIQUES:
  *  -----------------
- *  1. NOP insertion     – inserting NOP (no-operation) instructions at
- * random locations
- *  2. Register swap     – swapping registers for equivalents (r9 <-> r10, rcx <->
- * rdi)
- *  3. Instruction equiv – replacing instructions with equivalents (xor<->sub+not,
- * sub<->add neg)
- *  4. Block permutation – rearranging independent code blocks
- *  5. Junk code         – inserting "dead code" that does nothing
+ *  1. NOP insertion     — inserting 1–5 byte NOP forms at random locations
+ *  2. Instruction equiv — selecting real equivalent encodings for XOR/SUB/ROR
+ *  3. Block permutation — rearranging the four setup blocks (24 orders)
+ *  4. Junk code         — inserting value-preserving dead instructions
  *
  *  ARCHITECTURE:
  *  -------------
- *  The engine operates on raw x64 machine BYTES. It knows instruction
- *  boundaries in the template and modifies/replaces bytes within them.
- *  It does NOT use a compiler or assembler at runtime – everything happens
- *  through direct byte manipulation.
+ *  The engine operates on raw x64 machine BYTES. It copies the B/C setup
+ *  blocks from the ASM template and re-emits the D/E blocks and the whole
+ *  decryption loop from hardcoded encodings; it does not edit the loop in
+ *  place. It uses no compiler or assembler at runtime.
  * ==========================================================================
  */
 
@@ -53,10 +49,8 @@ extern "C" {
  *
  *  After mutation, we get a buffer containing:
  *    [mutated decryptor stub | encrypted payload]
- *                |
- *                v
- *  The whole thing is ready to inject – the decryptor will decrypt
- *  the payload in place and then jump to it.
+ *  The decryptor decrypts the payload in place and returns; the Stub caller
+ *  then transfers control to the decrypted payload.
  * ============================================================ */
 typedef struct _MUTATED_SHELLCODE {
   BYTE *pBuffer;    /* output buffer: mutated stub + encrypted payload */
@@ -67,16 +61,14 @@ typedef struct _MUTATED_SHELLCODE {
 /* ============================================================
  *  MutateDecryptor() – main function of the mutation engine
  *
- *  Takes the decryptor template and generates its mutated version.
- *  Then appends the encrypted payload after the mutated stub.
+ *  Uses the extern DecryptorStubBegin/End range, generates a mutated stub,
+ *  and appends the encrypted payload after it.
  *
  *  Parameters:
- *    pTemplateStub  – pointer to raw template bytes (from DecryptorStub.asm)
- *    stubLen        – template length in bytes
- *    pEncPayload    – pointer to encrypted payload
- *    payloadLen     – payload length in bytes
- *    pKey           – Compound Cipher key (inserted into the stub)
- *    pOut           – [out] mutation result (allocated internally, caller frees)
+ *    pEncPayload    — pointer to encrypted payload
+ *    payloadLen     — payload length in bytes
+ *    pKey           — Compound Cipher key (embedded as immediates in the stub)
+ *    pOut           — [out] mutation result (allocated internally, caller frees)
  *
  *  Returns: TRUE = success, FALSE = error
  *

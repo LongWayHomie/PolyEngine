@@ -2,7 +2,7 @@
 # runs the packed exe, and asserts the payload wrote its marker file. Verifies
 # that the per-variant /ORDER code layout still produces a working loader.
 #
-# Usage:  pwsh -File tests\verify_stub_variants.ps1 [-StubDir <dir>] [-Payload <exe>] [-KeepArtifacts]
+# Usage:  pwsh -File tests\verify_stub_variants.ps1 [-StubDir <dir>] [-Payload <exe>] [-Builder <exe>] [-KeepArtifacts]
 #
 # Defaults: stub dir = x64\Release, payload = tests\bin\exe_marker.exe,
 #           Builder = x64\Release\Builder.exe (falls back to Builder\x64\Release).

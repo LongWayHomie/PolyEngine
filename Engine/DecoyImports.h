@@ -11,8 +11,8 @@
  *         for kernel32.dll with the 73 exports an x64 MSVC GUI build with the
  *         static CRT imports (see kDecoyProfile in the .c — process/thread,
  *         heap, SEH, TLS/FLS, locale, stdio, in link order), plus matching
- *         INT/IAT thunk arrays whose hint/name entries carry the real export
- *         hint, not 0.  Never called at runtime.
+ *         INT/IAT thunk arrays. Hints come from the live kernel32 export table;
+ *         unresolved entries fall back to 0 with a warning. Never called at runtime.
  *
  *  DLACZEGO: The CRT-free stub has an EMPTY import directory — a strong
  *         packer signal (every user-mode PE legitimately imports *something*).
