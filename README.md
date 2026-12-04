@@ -22,7 +22,8 @@ Ensure `stub_v0.bin`..`stub_v19.bin` are in the working directory (or pass `--st
 Builder.exe <input> <output> [OPTIONS]
 
   <input>   Target PE (.exe/.dll) or raw shellcode (.bin)
-            Detected in 3 stages: "MZ", valid e_lfanew, sane DOS reserved area.
+            PE detected by "MZ" + valid e_lfanew + PE signature + sane DOS reserved area.
+            PE payloads must be x64 PE32+ with base relocations (others are rejected).
   <output>  Output executable
 
 Loader:
@@ -31,7 +32,8 @@ Loader:
                              Module stomping DLL preset  [default: PRINT]
   --overload                 Module overloading instead of stomping
                              (NtCreateSection/NtMapViewOfSection, not in PEB LDR)
-  --keep-alive               ExitThread(0) instead of ExitProcess
+  --keep-alive               ExitThread(0) instead of ExitProcess (PE/DLL);
+                             raw shellcode parks the loader thread in a Sleep loop
                              (required for C2 implants that spawn their own threads)
   --unhook                   Restore original .text bytes in ntdll/kernel32/
                              kernelbase from \KnownDlls\ clean copies
@@ -142,7 +144,7 @@ Examples:
 
 ## Examples
 
-Worked examples grouped by scenario. Every flag is opt-out (evasion is fully ON by default), so the simplest invocation already gets the full stack.
+Worked examples grouped by scenario. The evasion/anti-debug checks are ON by default (opt-out via `--disable`), but most OPSEC features are opt-in (`--unhook`, `--unhook-all`, `--payload-stomp`, `--blockdlls`, `--overload`, and `--amsi` for native payloads). A bare invocation gets the default evasion checks plus ETW patching, call-stack spoofing and PEB spoofing — not the full opt-in stack.
 
 <details>
 <summary><b>Basic packing - EXE / DLL / shellcode</b></summary>
@@ -212,6 +214,7 @@ Builder.exe implant.exe packed.exe --preset RANDOM
 ```
 
 `PRINT` (default) - `xpsservices.dll`, `msi.dll`, `dbghelp.dll`. Common across most workstations.
+`MEDIA` - `winmm.dll`, `dxgi.dll`, `oleaut32.dll`. Fits a payload that already needs multimedia/COM APIs loaded.
 `NETWORK` - `winhttp.dll`, `wtsapi32.dll`, `wlanapi.dll`. Fits a payload that already needs network APIs loaded.
 `WEB` - `mshtml.dll` (idx 10, ~17 MB `.text`) with `msi.dll`/`dbghelp.dll` fallbacks. The largest host in the pool — pick it when a big module fits the process profile better than a small one.
 `RANDOM` - three random indices from indices 0-9 (including `bcrypt.dll`); `mshtml.dll` (idx 10) is reachable only via `--preset WEB`.
@@ -484,7 +487,7 @@ Builder.exe implant.exe notepad.exe --clone-meta notepad.exe --pfx lab.pfx --pfx
 
 ## Build
 
-**Visual Studio 2022 (MSVC v143), Release|x64 only.** Open `PolyEngine.sln`.
+**Visual Studio 2022 (MSVC v143), Release|x64.** Open `PolyEngine.sln`. (The solution also defines Release|x86 for Builder/Stub, but the packer targets x64 payloads only; the GUI projects are x64-only.)
 
 Build order matters:
 1. **Stub** project (Release|x64) → MSBuild fan-out emits `x64/Release/stub_v0.bin` … `stub_v19.bin` (`POLY_VARIANT=0..3` × a per-binary `/ORDER` function permutation)
@@ -504,7 +507,7 @@ The solution also builds **PolyEngine.GUI** (native Win32 + OpenGL3 + Dear ImGui
 
 ![GUI-3](images/gui_3.png)
 
-**To add a new API hash:** compute `Djb2HashA("ApiName")` (same algorithm as in `ApiHashing.cpp`), add a `g_Hash_*` global in `ApiHashing.h`, initialize it in `ApiHashing_InitHashes()`.
+**To add a new API hash:** compute `Djb2HashA("ApiName")` (same algorithm as in `ApiHashing.cpp`), add a `g_Hash_*` global in `ApiHashing.h`, initialize it in `ApiHashing_InitHashes()`. The Djb2 seed is derived from `__TIME__` at compile time, so hashes are per-build — an external calculator using the standard seed (5381) will not match; use the `CTIME_HASHA` macro, which applies the stub's own seed.
 
 ---
 
@@ -525,6 +528,7 @@ Builder.exe
   ├── CryptGenRandom → per-build v2 key material + nonces
   ├── ChaCha20-Poly1305 control + payload records
   ├── EntropyEncode (inside Phase 8) — text-like shaping of both AEAD records, 2x size
+  ├── Phase 9: preset DLL exec-section fit check vs decryptor size (warning only)
   ├── BuildInfectedPE:
   │     ├── StubMorph_Apply → timestamp, section profile, linker version, Rich synth/strip, island/tag randomize
   │     ├── write stub → output PE
@@ -533,18 +537,20 @@ Builder.exe
   ├── (optional) clone-meta
   ├── DecoyImports (Phase 11.5) — synthetic .idata, benign kernel32 imports
   ├── (optional) Authenticode sign
-  ├── final PE checksum write (always)
+  ├── final PE checksum write (on every successful build)
   └── Output.exe
 
 Output.exe (= stub_v* variant + StubMorph + .rsrc payload)
   ├── Loader_InitApis          — ApiHashing_InitHashes + resolve kernel32 APIs
   ├── Loader_LoadPayload       — GetPayloadFromResource (footer + EntropyDecode + control AEAD / opsecFlags)
-  ├── Loader_BlockDlls         - SetProcessMitigationPolicy(SignaturePolicy, MS-only; only with --blockdlls)
-  ├── Loader_Evasion           — HammerDelay + RunChecks (Win32 only, before syscalls)
+  ├── TLS verdict              — exit if g_TlsDebugDetected (unless --disable tls)
+  ├── Loader_BlockDlls         — SetProcessMitigationPolicy(SignaturePolicy, MS-only; only with --blockdlls)
+  ├── Loader_Evasion           — HammerDelay + RunChecks (Win32 + direct ntdll queries, before syscalls)
   ├── Loader_InitSyscalls      — FreshyCalls SSN sort + InitNtApi (HellsHall bind)
   ├── Loader_OpsecPhase        — order depends on POLY_VARIANT (0..3):
   │     Unhook / StackSpoof_Init / PatchEtw / PatchAmsi / AEAD decrypt / SpoofPeb
   │     (g_Spoof* layout/ABI identical; HellsHall code shapes vary with POLY_SEED)
+  ├── Console setup (CUI)      — hidden by default; --show-console shows window + rebinds std handles
   ├── Loader_DecryptExec       — ModuleStomp or ModuleOverload; decryptor RX call (RCX=payload);
   │                               LZNT1 decompress; restore stomped .text
   └── Loader_RunPayload        — StackSpoof_Cleanup then RunPE (PE) or RX+call (shellcode);
@@ -586,7 +592,7 @@ Before writing the output PE, `StubMorph_Apply` (`Engine/StubMorph.c`) mutates t
 - toolchain-profile section names (MSVC / MinGW / Delphi / NSIS style, picked per build; skips `.rsrc`, `.reloc`, `.tls`, `.CRT`) — random 8-char names would trip UPX-style packer heuristics
 - **Rich header** — synthesized for the MSVC profile (structurally valid `DanS`..`Rich`+key block, tool-index compids, the stub's own toolset build number, fresh key and entry order per build) and stripped for the other profiles (GNU ld / Borland / NSIS do not emit one, so keeping it would contradict the rename story)
 - `MajorLinkerVersion`/`MinorLinkerVersion` rewritten to match the profile (2.40 for GNU ld, 2.25 for Borland; MSVC and NSIS keep 14.x)
-- clear `IMAGE_DIRECTORY_ENTRY_DEBUG` + PE checksum (a real checksum is written back at the final Step 13 on every build)
+- clear `IMAGE_DIRECTORY_ENTRY_DEBUG` + PE checksum (a real checksum is written back at the final Step 13 on every successful build)
 - rewrite POLY island pads (`50 4C 59 A0` … `AF` markers in `PolyIslands.c`, incl. the `g_PolyDecoy` island) with random bytes of the **same length**, then randomize the tag markers themselves — when StubMorph succeeds, no `PLY` pattern or fixed decoy content survives into the output PE; a failed StubMorph is only a warning and leaves the stub unmorphed. The island rewrite itself does not grow the PE or add reloc fixups
 
 Does not touch HellsHall, spoof globals, or the POLY island tags beyond randomizing them.
@@ -601,7 +607,7 @@ All sensitive NT operations (`NtProtectVirtualMemory`, `NtAllocateVirtualMemory`
 1. At startup, `Syscalls_Init()` parses process ntdll's Export Directory and collects every `Zw*` function's RVA into a flat table.
 2. SSNs are derived by **RVA-ordering** (HellsGate/FreshyCalls variant): all `Zw*` RVAs are sorted; sorted index == SSN. Hook-agnostic by design — works even if EDR hooks have rewritten function prologues, because hooks don't reorder exports.
 3. For every parsed `Zw*` entry, a `syscall; ret` (`0F 05 C3`) site is located inside that stub's own bytes (32-byte scan from the stub start), so the SSN, the jump target and the owning function stay paired. A return address that does not belong to the SSN is a kernel-ETW stack-correlation IOC. The 3-byte tail is never touched by userland inline hooks (those patch function entry points), and it lives in MEM_IMAGE memory backed by `ntdll.dll` on disk.
-4. All syscalls jump to their paired site; `g_CleanTrampoline` (a `0F 05 C3` inside a non-chained `RUNTIME_FUNCTION`, MEM_IMAGE-backed by `ntdll.dll`) remains only as the fallback for hooked or unusual stubs whose tail bytes were destroyed. EDR hooks at exported Nt* entry points are bypassed; the leaf frame still lands inside `ntdll.dll` (no "unbacked syscall" IOC).
+4. All syscalls jump to their paired site; `g_CleanTrampoline` (a `0F 05 C3` inside a non-chained `RUNTIME_FUNCTION`, MEM_IMAGE-backed by `ntdll.dll`) remains only as the fallback for hooked or unusual stubs whose tail bytes were destroyed. If ntdll exposes no `.pdata`, the first `0F 05 C3` in `.text` is taken without the `RUNTIME_FUNCTION` check. EDR hooks at exported Nt* entry points are bypassed; the leaf frame still lands inside `ntdll.dll` (no "unbacked syscall" IOC).
 
 </details>
 
@@ -626,7 +632,7 @@ EDRs monitor the thread call stack at the moment a syscall fires to verify the c
 
 1. `StackSpoof_Init()` scans ntdll's `.text` (and any other `IMAGE_SCN_MEM_EXECUTE` section) for two gadgets:
    - **Gadget 1** — `add rsp, imm8; ret` (`48 83 C4 XX C3`) inside a function whose `UNWIND_INFO` advertises a matching `imm8` alloc delta. Constrained to `imm8 < 0x20` so the chain doesn't collide with forwarded stack args.
-   - **Gadget 2** — `jmp rbx` (`FF E3`), located in any executable section by raw byte scan, but only accepted if the matching site sits inside a `RUNTIME_FUNCTION` whose `UNWIND_INFO` parses cleanly. The function's `allocDelta` determines where `RtlUserThreadStart` is planted on the synthetic stack, so a gadget without a matching runtime function would break the EDR-visible chain. Jumping into the middle of a longer instruction is fine — the CPU decodes `FF E3` from the gadget address regardless of the preceding byte.
+   - **Gadget 2** — `jmp rbx` (`FF E3`), located in any executable section by raw byte scan, but only accepted if the site sits inside a `RUNTIME_FUNCTION` with a non-chained `UnwindData` entry. (`ParseUnwind` walks the unwind opcodes to compute the alloc delta but does not validate malformed data — it always returns TRUE.) The function's `allocDelta` determines where `RtlUserThreadStart` is planted on the synthetic stack, so a gadget without a matching runtime function would break the EDR-visible chain. Jumping into the middle of a longer instruction is fine — the CPU decodes `FF E3` from the gadget address regardless of the preceding byte.
 2. `StackSpoof_Init()` builds a pool of 1–3 complete synthetic-stack configs, each laid out so the trampoline's `ret` walks gadget1 → gadget2 → back to the loader's continuation point, with `RtlUserThreadStart` planted further down as the apparent thread root. On every syscall `StackSpoof_CopyRandomConfig()` picks one with `rdtsc` and copies it into `g_SpoofSyntheticStack`.
 3. Every call to `HellsHallSyscall` (when spoofing is enabled) does `push rbx; lea rbx, AfterJmpPoint; mov [g_SpoofSavedRsp], rsp; lea rsp, g_SpoofSyntheticStack; jmp r11`. The kernel sees an RSP pointing into the synthetic stack, anchored in legitimate ntdll code.
 4. Stack-based syscall arguments (5..10) are forwarded from the caller's frame to the synthetic stack at offsets `0x28..0x50` *before* the pivot — without this, the kernel would read gadget addresses as arguments and return `STATUS_ACCESS_VIOLATION`.
@@ -638,11 +644,11 @@ EDRs monitor the thread call stack at the moment a syscall fires to verify the c
 <details>
 <summary><b>Module Stomping / Module Overloading</b></summary>
 
-Instead of `VirtualAlloc(RWX)`, the polymorphic decryptor executes inside the `.text` section of a legitimately loaded Windows DLL. No RWX memory is ever allocated.
+Instead of `VirtualAlloc(RWX)`, the polymorphic decryptor executes inside the `.text` section of a legitimately loaded Windows DLL. The decryptor host is never RWX — only RX↔RW transitions. (This invariant is scoped to the decryptor: `RunPE` maps the payload's own sections with their declared protections, preserving RWX for sections marked RWX.)
 
 **Stomping (default — `LoadLibraryW`, DLL appears in PEB LDR):**
 
-1. `ModuleStomp_Alloc()` iterates the three DLLs selected by `--preset`. DLL indices are stored in `.rsrc`; the stub decodes the XOR-0x5A name tables (`k_dll_0..10`) at runtime.
+1. `ModuleStomp_Alloc()` iterates the three DLLs selected by `--preset`. DLL indices are stored in `.rsrc`; the stub decodes the XOR-0x5A name tables (`k_dll_0..10`) at runtime. A pool DLL already loaded in the process is skipped — stomping it would corrupt live code (overloading maps a fresh image and has no such restriction).
 2. `FindStompSite()` picks the largest non-chained `RUNTIME_FUNCTION` that is at least `mutatedStubSize` bytes; the fallback is the first executable section. The decryptor's RIP therefore stays inside a coherent unwind entry, and the COW footprint is mutatedStubSize (typically ~80-150 bytes) of one function instead of a payload-sized span.
 3. Original `.text` bytes are saved to a private `RW` buffer before touching the section.
 4. The decryptor stub (only) is copied into the stomped region. The payload blob stays in a **separate** `RW` allocation (`pEncryptedPayload`).
@@ -658,7 +664,7 @@ Instead of `VirtualAlloc(RWX)`, the polymorphic decryptor executes inside the `.
 
 **Result in both cases:** memory region is `MEM_IMAGE` backed by the DLL's file on disk — memory scanners see a legitimate image mapping, not an anonymous `VirtualAlloc` region.
 
-**Payload image backing - `--payload-stomp` (opt-in):** instead of a private `NtAllocateVirtualMemory` mapping, map a pool DLL with `NtCreateSection(SEC_IMAGE)`, zero the header region (SizeOfHeaders) and every section's `.bss` tail, copy the payload into it and run from `MEM_IMAGE` backed by a System32 DLL. `VirtualQuery` on the payload base then reports `MEM_IMAGE` instead of `MEM_PRIVATE`, removing the private-RX heuristic. If no host is large enough the loader falls back to the private allocation and records `OPSEC_DIAG_PAYLOAD_STOMP_FALLBACK`.
+**Payload image backing - `--payload-stomp` (opt-in, PE payloads only — raw shellcode is excluded):** instead of a private `NtAllocateVirtualMemory` mapping, map a pool DLL with `NtCreateSection(SEC_IMAGE)`, zero the header region (SizeOfHeaders) and every section's `.bss` tail, copy the payload into it and run from `MEM_IMAGE` backed by a System32 DLL. The host search tries the three `--preset` indices first, then the whole 11-DLL pool in reverse index order, rejecting any image larger than 256 MB. `VirtualQuery` on the payload base then reports `MEM_IMAGE` instead of `MEM_PRIVATE`, removing the private-RX heuristic. If no host is large enough the loader falls back to the private allocation and records `OPSEC_DIAG_PAYLOAD_STOMP_FALLBACK`.
 
 </details>
 
@@ -667,12 +673,12 @@ Instead of `VirtualAlloc(RWX)`, the polymorphic decryptor executes inside the `.
 
 Each build produces a unique x64 ASM decryptor from a 34-byte template (the mutated output is variable-length), never identical to any prior build:
 
-- **NOP / junk insertion** — random NOP/junk instructions between functional instructions, drawn from a 22-entry pool spanning RBX/R10/R11/R12/R13 (PUSH/POP, XCHG, TEST, MOV self-copy)
+- **NOP / junk insertion** — random NOP/junk instructions between functional instructions, drawn from a 22-entry pool spanning RBX/R10/R11/R12/R13 (PUSH/POP, XCHG, TEST, MOV self-copy, LEA self, NOP)
 - **Fixed register contract** — AL/R9/RDX/RCX are not randomized: RCX is the caller-supplied payload pointer (Windows x64 ABI), which keeps the decryptor position-independent without a `lea rcx,[rip+disp]` and avoids RWX
-- **Instruction substitution** — each cipher step emitted in one of three semantically equivalent variants (XOR: `xor al, k` / `mov bl, k; xor al, bl` / `not al; xor al, ~k`; SUB: `sub al, k` / `add al, 256-k` / `neg al; add al, k; neg al`)
+- **Instruction substitution** — each cipher step emitted in one of three semantically equivalent variants (XOR: `xor al, k` / `push rbx; mov bl, k; xor al, bl; pop rbx` / `not al; xor al, ~k`; SUB: `sub al, k` / `add al, 256-k` / `neg al; add al, k; neg al`; ROR: `ror al, n` / `rol al, 8-n` / `mov r11b, n; push rcx; mov cl, r11b; ror al, cl; pop rcx`)
 - **Loop counter variants** — `inc r9` randomized between `inc r9`, `add r9,1`, `lea r9,[r9+1]`; comparison swapped between `cmp rdx,r9` and `cmp r9,rdx`
 - **Block permutation** — 4 independent setup blocks (payload length in RDX; R9/R10/R11 cleared) reordered via Fisher-Yates shuffle (24 possible orderings)
-- **XOR key order swap** — random `xorSwapped` flag flips outer key application order; encryptor and decryptor are generated together from the same per-build flag
+- **XOR key order swap** — random `xorSwapped` flag flips the first/last XOR key order inside the Compound cipher; encryptor and decryptor are generated together from the same per-build flag
 
 The CompoundEncrypt cipher (XOR→ROL→ADD→XOR on each byte) maps cleanly to the four-instruction decryptor template. The MutationEngine emits a different variant combination for every step, making static signature matching of the decryptor loop infeasible.
 
@@ -701,7 +707,7 @@ The Windows Loader invokes the callback registered in `_tls_used.AddressOfCallBa
 |---|---|---|
 | BeingDebugged | `PEB+0x002` | any Win32 debugger attached |
 | NtGlobalFlag | `PEB+0xBC` (x64) | bits `0x70` set by ntdll under a debugger |
-| Heap Flags | `ProcessHeap+0x70` (x64) | value != 2 (HEAP_GROWABLE) |
+| Heap Flags | `ProcessHeap+0x70` (x64) | any bits set outside HEAP_GROWABLE (`Flags & ~2`) |
 | Heap ForceFlags | `ProcessHeap+0x74` (x64) | value != 0 |
 
 On detection the callback does **not** crash: it sets `g_TlsDebugDetected` (a single `.data` flag, no API calls, no `__fastfail`). `EntryPoint` reads the flag right after the metadata is parsed and exits with `Loader_Die(45)` — same observable outcome as a normal termination, without a `c0000409` dump that would be a signature of this loader.
@@ -713,7 +719,7 @@ Disable with `--disable tls`: the bit lives in the metadata and is honoured at r
 <details>
 <summary><b>ETW Patching</b></summary>
 
-`Opsec_PatchEtw()` writes a 3-byte no-op to the first bytes of **every event-writing export** in the process ntdll: `EtwEventWrite`, `EtwEventWriteEx`, `EtwEventWriteFull`, `EtwEventWriteString`, `EtwEventWriteTransfer` and `EtwEventWriteNoRegistration`. `EtwEventWrite` is the primary (failure aborts the step); the others are best-effort. `StartScenario`/`EndScenario` are left alone.
+`Opsec_PatchEtw()` writes a 3-byte no-op to the first bytes of the **six `EtwEventWrite*` exports** in the process ntdll: `EtwEventWrite`, `EtwEventWriteEx`, `EtwEventWriteFull`, `EtwEventWriteString`, `EtwEventWriteTransfer` and `EtwEventWriteNoRegistration`. `EtwEventWrite` is the primary (failure aborts the step); the others are best-effort. `StartScenario`/`EndScenario` are left alone. This blocks the `EtwEventWrite` family only — it does **not** stop direct `NtTraceEvent` calls or kernel-side telemetry (Kernel-Process, ETW-TI).
 
 ```asm
 ; After patch:
@@ -721,7 +727,7 @@ Disable with `--disable tls`: the bit lives in the metadata and is honoured at r
 C3       ret
 ```
 
-Applied through `NtProtectVirtualMemory` (via HellsHall + Moonwalk RSP pivot). A separate `pPage` variable holds the base address for `NtProtect` (the kernel may round it to a page boundary); `pEtw` is preserved for the actual byte write.
+Applied through `NtProtectVirtualMemory` (via HellsHall + synthetic-frame RSP pivot). A separate `pPage` variable holds the base address for `NtProtect` (the kernel may round it to a page boundary); `pEtw` is preserved for the actual byte write.
 
 </details>
 
@@ -772,7 +778,7 @@ A raw AEAD blob sits at ~7.99 bits/byte - the classic *high-entropy resource* he
 
 The CRT-free stub has an **empty import directory** — and a GUI-subsystem exe with zero imports is as much of a packer tell as a suspicious one. (`RtlAddFunctionTable`, `AllocConsole`, `GetConsoleWindow`, `ShowWindow` are all lazy-resolved via `GetProcAddressH` at their RunPE call sites, so the old "console-hider trio + SEH registration" import set is gone.)
 
-`Engine/DecoyImports.c` (Builder Phase 11.5) appends a synthetic `.idata` section to the packed output: one `kernel32.dll` descriptor carrying the **73-entry import profile a real static-UCRT MSVC x64 binary always pulls in** — security cookie, x64 unwinder (`RtlCaptureContext`, `RtlVirtualUnwind`, `RtlUnwindEx`), terminate/GS path, CRT locks, heap, TLS/FLS, locale, startup/env and stdio. The set was measured, not invented: rebuilding the same program with `/O1`, `/O2`, `/GL` and with extra app-level API calls yields the same 73 entries, because the static UCRT's initialiser drags the whole locale+stdio chain in; `/MTd` only adds four. `Hint` fields are the live kernel32 `AddressOfNames` index — `LdrpSnapIAT` probes by that index first, and no linker emits an all-zero hint table. `NumberOfSections` / `SizeOfImage` / `SizeOfInitializedData` / `DataDirectory[IMPORT]` / `[IAT]` are updated. The decoys are never called; the loader fills the IAT with real addresses at load time as usual.
+`Engine/DecoyImports.c` (Builder Phase 11.5) appends a synthetic `.idata` section to the packed output: one `kernel32.dll` descriptor carrying the **73-entry import profile a real static-UCRT MSVC x64 binary always pulls in** — security cookie, x64 unwinder (`RtlCaptureContext`, `RtlVirtualUnwind`, `RtlUnwindEx`), terminate/GS path, CRT locks, heap, TLS/FLS, locale, startup/env and stdio. The set was measured, not invented: rebuilding the same program with `/O1`, `/O2`, `/GL` yields the same 73 entries, because the static UCRT's initialiser drags the whole locale+stdio chain in. `/MTd` (debug CRT) is the exception — it adds 22 debug-heap/locale/console imports (95 total), so this profile is the release `/MT` set specifically. `Hint` fields are the live kernel32 `AddressOfNames` index — `LdrpSnapIAT` probes by that index first, and no linker emits an all-zero hint table. `NumberOfSections` / `SizeOfImage` / `SizeOfInitializedData` / `DataDirectory[IMPORT]` / `[IAT]` are updated. The decoys are never called; the loader fills the IAT with real addresses at load time as usual.
 
 Known residual: no `.text` site references any `__imp_*` slot, so an analyst counting xrefs sees zero uses. Fixing that requires re-linking the stub with dead call sites (inserting bytes shifts `.text` and every `.pdata`/`.xdata` RVA), not a post-link patch.
 
@@ -784,7 +790,7 @@ Known residual: no `.text` site references any `__imp_*` slot, so an analyst cou
 <summary><b>PEB Spoofing</b></summary>
 
 `Opsec_SpoofPeb()` rewrites:
-- `PEB.ProcessParameters->ImagePathName` and `CommandLine` — full path visible in process listings / CRT argument parsing
+- `PEB.ProcessParameters->ImagePathName` and `CommandLine` — full path visible in process listings / CRT argument parsing. Each is rewritten only if the existing buffer is large enough (`MaximumLength >= byteLen + 2`); there is no fallback buffer, unlike the LDR names below.
 - the main module's `LDR_DATA_TABLE_ENTRY.BaseDllName` and `FullDllName` — module enumerators (System Informer, EDR sensors) and `GetModuleFileNameW(NULL)`
 - `PEB.BeingDebugged = 0`, `PEB.NtGlobalFlag = 0` — anti-debug flags
 - `ProcessHeap.Flags = 2`, `ProcessHeap.ForceFlags = 0` — heap debug flags
@@ -805,7 +811,7 @@ The spoof filename is set via `--spoof-name`. If omitted, Builder picks randomly
 | Check | Method | What it detects |
 |---|---|---|
 | `debugger` | `PEB.BeingDebugged`, `PEB.NtGlobalFlag`, `ProcessHeap.ForceFlags`, `NtQueryInformationProcess(ProcessDebugPort)` | Win32 debugger attached |
-| `api-emu` | `RtlComputeCrc32(seed, NULL, 0)` — must equal seed | API emulation that returns wrong results |
+| `api-emu` | `RtlComputeCrc32(seed, buf, 0)` on a zero-length buffer — must equal seed; a missing export is itself treated as emulation | API emulation that returns wrong results |
 | `exec-ctrl` | Named semaphore (`wuauctl` by default, configurable) — `ERROR_ALREADY_EXISTS` | Second execution of the sample |
 | `sleep-fwd` | `Sleep(ms)` + `GetTickCount64` delta, threshold = `ms - ms/10` (at least 90%; 100% for ms < 10) | Sandbox that fast-forwards `Sleep` calls |
 
@@ -818,9 +824,13 @@ The spoof filename is set via `--spoof-name`. If omitted, Builder picks randomly
 | `screen` | screen width ≤ 1024 px | 800×600 / 1024×768 sandbox resolutions |
 | `files` | `HKCU\...\Explorer\RecentDocs` subkey count < 5 | Clean / fake user profile |
 
+The `screen` and `files` checks are skipped silently when `user32.dll` / `advapi32.dll` respectively are not already mapped (the loader never loads a DLL just to run a check), and `screen` also skips when `SM_CXSCREEN` returns 0 (session 0 / no display). In a minimal GUI-subsystem process those two soft checks can therefore be no-ops.
+
 **Timing delay:**
 
 `Evasion_HammerDelay()` burns real wall-clock time via `VirtualAlloc/VirtualFree` pairs timed by `GetTickCount64`. The duration is configurable via `--hammer-s` (default: 3 seconds). Sandbox time-accelerators cannot fast-forward allocator round-trips, making this effective against sleep-fast-forward evasion that bypasses the `sleep-fwd` check.
+
+**String obfuscation:** the evasion strings (e.g. the `wuauctl` semaphore name and the `RecentDocs` registry path) are stored XOR-encoded with a per-compile `__TIME__`-derived seed (`Evasion.cpp`) and decoded into stack buffers only at the point of use, then wiped — no plaintext anchor sits in `.rdata`.
 
 </details>
 
@@ -840,7 +850,7 @@ All Windows API names are replaced at compile time with precomputed Djb2 hashes 
 
 Optional Phase 11 post-build step that copies three cosmetic attributes from a donor PE into the already-built output. Runs after `BuildInfectedPE` (which rewrites `.rsrc` entirely — anything written earlier would be lost) and before `SignPeWithPfx` (which overwrites the cert directory with a real signature if `--pfx` is also given).
 
-**`CloneMeta_CopyResources`** loads the donor as a flat data file (`LOAD_LIBRARY_AS_DATAFILE` — deliberately *without* `LOAD_LIBRARY_AS_IMAGE_RESOURCE`, which activates MUI resource redirection on system files and routes `RT_GROUP_ICON` lookups to a language satellite `.mui` that contains no icons). `RT_VERSION` is enumerated via `EnumResourceLanguagesA` to collect all language IDs; each variant is written with `UpdateResourceA`. For `RT_GROUP_ICON`, the lowest integer-ID group is selected (the one Explorer uses for the shell icon by convention). `FindResourceA` is not used for the actual data lookup — it fails with `ERROR_RESOURCE_NAME_NOT_FOUND` (1813) on `LOAD_LIBRARY_AS_DATAFILE` handles even for resources that `EnumResourceNamesA` just found, because the `LANG_NEUTRAL` fallback path is broken in datafile mode. Instead, `EnumResourceLanguagesA` extracts the exact `LANGID` stored in the donor, then `FindResourceExA` uses it directly. All `UpdateResourceA` calls open the output PE with `BeginUpdateResourceA(FALSE)` — the merge flag preserves the existing `.rsrc` payload entry from Phase 10.
+**`CloneMeta_CopyResources`** loads the donor as a flat data file (`LOAD_LIBRARY_AS_DATAFILE` — deliberately *without* `LOAD_LIBRARY_AS_IMAGE_RESOURCE`, which activates MUI resource redirection on system files and routes `RT_GROUP_ICON` lookups to a language satellite `.mui` that contains no icons). `RT_VERSION` is enumerated via `EnumResourceLanguagesA` to collect all language IDs; each variant is written with `UpdateResourceA`. For `RT_GROUP_ICON`, the lowest integer-ID group is selected (the one Explorer uses for the shell icon by convention); if the donor has only string-named groups, the first enumerated one is used instead. `FindResourceA` is not used for the actual data lookup — it fails with `ERROR_RESOURCE_NAME_NOT_FOUND` (1813) on `LOAD_LIBRARY_AS_DATAFILE` handles even for resources that `EnumResourceNamesA` just found, because the `LANG_NEUTRAL` fallback path is broken in datafile mode. Instead, `EnumResourceLanguagesA` extracts the exact `LANGID` stored in the donor, then `FindResourceExA` uses it directly. All `UpdateResourceA` calls open the output PE with `BeginUpdateResourceA(FALSE)` — the merge flag preserves the existing `.rsrc` payload entry from Phase 10.
 
 **`CloneMeta_CopyCertDirectory`** reads the donor into a flat buffer via `ReadFileToBuffer`, parses the DOS → NT headers (supporting both x86 and x64 donors via `OptionalHeader.Magic` dispatch), and extracts `DataDirectory[IMAGE_DIRECTORY_ENTRY_SECURITY]`. That directory entry uses a **file offset** (not an RVA) — it is the only PE data directory where `VirtualAddress` is a raw byte offset into the file. The cert blob is appended at 8-byte-aligned EOF (WIN_CERTIFICATE alignment requirement), the target's SECURITY directory entry is patched in-place, then `MapFileAndCheckSumA` (from `imagehlp.lib`) recomputes the PE checksum. The write handle is **closed before calling `MapFileAndCheckSumA`** — `MapFileAndCheckSumA` opens its own internal handle and would fail with a sharing violation if the caller holds an exclusive write handle — then re-opened briefly to write just the 4-byte checksum at the computed file offset.
 
@@ -863,9 +873,9 @@ The PFX is imported with `PKCS12_NO_PERSIST_KEY | PKCS12_PREFER_CNG_KSP | PKCS12
 
 Resource payload is **not** fixed at ID 101. At pack time Builder:
 
-1. Draws a `WORD` RT_RCDATA ID via `CryptGenRandom` in range `0x0100..0x7EFF` - nothing in the stub is patched.
-2. Runs `StubMorph_Apply` on the stub image.
-3. Builds `EntropyCodec(control_record || payload_record) || PAYLOAD_FOOTER` and writes it with `UpdateResource(RT_RCDATA, id)`.
+1. Builds `EntropyCodec(control_record || payload_record) || PAYLOAD_FOOTER` (Phase 8).
+2. Draws a `WORD` RT_RCDATA ID via `CryptGenRandom` in range `0x0100..0x7EFF` (falls back to 101 only if the CSP fails) — no resource-ID constant is patched into the stub.
+3. Runs `StubMorph_Apply` on the stub image, writes the stub, then injects the resource with `UpdateResource(RT_RCDATA, id)` (Phase 10).
 
 At runtime the Stub enumerates `RT_RCDATA` and takes the first numeric entry; a well-formed build has exactly one, and `--verify` enforces that. It locates the 76-byte v2 footer in the last 128 bytes, derives the entropy alphabet from the footer key material, decodes both records, and authenticates/decrypts the control record before evasion checks. The payload record remains encrypted until the OPSEC phase.
 
@@ -933,7 +943,7 @@ PolyEngine/
 │   ├── DecryptorStub.asm    — 34-byte polymorphic decryptor template
 │   ├── EntropyCodec.c/h     — byte→two-symbol entropy shaping of the .rsrc payload (Builder + Stub)
 │   ├── MutationEngine.c/h   — per-build ASM decryptor mutation (Builder)
-│   ├── NtApi.c/h            - NT pointer table (NtApi.c Builder-side; Stub binds via StubNtApi.c/HellsHall)
+│   ├── NtApi.c/h            — NT pointer table (NtApi.c Builder-side; Stub binds via StubNtApi.c/HellsHall)
 │   ├── OpsecFlags.h         — OPSEC_FLAG_* + EVASION_FLAG_* + PAYLOAD_FLAG_* bits
 │   ├── PeBuilder.c/h        — v2 resource inject (random RCDATA id, no RT_RCDATA marker patching; StubMorph still patches the PE)
 │   ├── StubMorph.c/h        — pack-time PE morph: timestamp, section-name profiles, Rich strip, island+tag randomize (Builder only)
@@ -942,21 +952,22 @@ PolyEngine/
 │   ├── PayloadEnvelope.c/h — footer/record parser + AAD verification (Builder + Stub)
 │   └── PayloadAead.c/h     — RFC 8439 ChaCha20-Poly1305 (Builder + Stub)
 ├── Stub/                    — CRT-free runtime; Release|x64 → stub_v0.bin .. stub_v19.bin
-    ├── Stub.cpp             — EntryPoint → Loader_* phases; POLY_VARIANT OPSEC order
-    ├── PolyIslands.c        — marker-bracketed NOP pads + per-variant decoy blob
-    ├── ApiHashing.cpp/h     — Djb2 hash cache, GetProcAddressH, GetModuleHandleH
-    ├── Common.c/h           — custom_memcpy/memset/memcmp; LOADER_EXIT (Release→0)
-    ├── Evasion.cpp/h        — HammerDelay + RunChecks (sandbox / debugger)
-    ├── HellsHall.asm        - indirect syscall + Moonwalk RSP pivot (ABI/layout deny-list; shapes vary with POLY_SEED)
-    ├── ModuleStomping.c/h   — ModuleStomp_Alloc / ModuleOverload_Alloc
-    ├── Opsec.c/h            — ETW patch, AMSI patch, PEB spoof
-    ├── Payload.c/h          — EnumResourceNamesW payload lookup, footer parse, control AEAD, decompress
-    ├── StubNtApi.c          — Sys_Nt* wrappers → HellsHall
-    ├── Structs.h            — NT structs (no DDK)
-    ├── Syscalls.c/h         — FreshyCalls SSN sort, syscall;ret trampoline in ntdll .text
-    ├── TlsCallback.c        — pre-EP anti-debug, sets a flag (EntryPoint decides)
-    ├── Unhooker.c/h         - optional \KnownDlls\ .text restore (--unhook / --unhook-all)
-    └── StackSpoof.c/h       — gadget pool + per-call synthetic stack configs
+│   ├── Stub.cpp             — EntryPoint → Loader_* phases; POLY_VARIANT OPSEC order
+│   ├── PolyIslands.c        — marker-bracketed NOP pads + per-variant decoy blob
+│   ├── ApiHashing.cpp/h     — Djb2 hash cache, GetProcAddressH, GetModuleHandleH
+│   ├── Common.c/h           — custom_memcpy/memset/memcmp; LOADER_EXIT (Release→0)
+│   ├── Evasion.cpp/h        — HammerDelay + RunChecks (sandbox / debugger)
+│   ├── HellsHall.asm        — indirect syscall + synthetic-frame RSP pivot (ABI/layout fixed; shapes vary with POLY_SEED)
+│   ├── ModuleStomping.c/h   — ModuleStomp_Alloc / ModuleOverload_Alloc
+│   ├── Opsec.c/h            — ETW patch, AMSI patch, PEB spoof
+│   ├── Payload.c/h          — EnumResourceNamesW payload lookup, footer parse, control AEAD, decompress
+│   ├── StubNtApi.c          — Sys_Nt* wrappers → HellsHall
+│   ├── Structs.h            — NT structs (no DDK)
+│   ├── Syscalls.c/h         — FreshyCalls SSN sort, syscall;ret trampoline in ntdll .text
+│   ├── TlsCallback.c        — pre-EP anti-debug, sets a flag (EntryPoint decides)
+│   ├── Unhooker.c/h         — optional \KnownDlls\ .text restore (--unhook / --unhook-all)
+│   ├── StackSpoof.c/h       — gadget pool + per-call synthetic stack configs
+│   └── gen_order_file.ps1   — per-binary /ORDER function shuffle (BeforeTargets=Link)
 ├── tests/                  — functional PowerShell suite, AEAD vectors, test payloads
 └── GUI/                     — native dashboard over Builder.exe (Win32 + OpenGL3 + Dear ImGui, no deps)
     ├── src/                 — app state, services (ArgBuilder/Runner/stores), screens, theme, JSON parser

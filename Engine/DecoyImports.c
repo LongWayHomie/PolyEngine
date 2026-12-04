@@ -4,12 +4,13 @@
 
 /*
  * kernel32 import profile of an x64 /SUBSYSTEM:WINDOWS build with the static
- * CRT (/MT), in link order — dumped from a v143 reference binary.  The list is
- * invariant: /O1 /O2 /GL /MTd and programs that do call Win32 APIs all produce
- * these same 73 entries, because __acrt_initialize pulls the whole locale and
- * stdio chain in regardless of what the program itself uses.  That makes it a
- * real import table, not a hand-picked API surface — and the modal MSVC IAT, so
- * it cannot be used to cluster our samples.
+ * CRT (/MT), in link order — dumped from a v143 reference binary.  Measured:
+ * /O1 /O2 /GL all yield these same 73 entries, because __acrt_initialize pulls
+ * the whole locale and stdio chain in regardless of what the program itself
+ * uses.  /MTd (debug CRT) is NOT invariant — it adds 22 debug-heap/locale/
+ * console imports (95 total) — so this is the release /MT set specifically.
+ * That makes it a real import table, not a hand-picked API surface — and the
+ * modal MSVC IAT, so it cannot be used to cluster our samples.
  *
  * Entries marked (fwd) are kernel32 exports that forward to ntdll; a genuine
  * MSVC binary's IAT is full of them and the loader follows the forwarder, so
